@@ -1,0 +1,500 @@
+{
+  "schema_version": 1,
+  "default_material": "plastic",
+  "materials": {
+    "plastic": {
+      "non_visual": {
+        "base": "plastic",
+        "coat": "paint",
+        "attribute": "none"
+      },
+      "physics": {
+        "friction": 0.35,
+        "friction_sigma": 0.1,
+        "density": 1050.0,
+        "density_sigma": 120.0
+      },
+      "visual": {
+        "default": {
+          "mdl": "Plastics/Plastic.mdl",
+          "sub_identifier": "Plastic"
+        },
+        "candidates": [
+          {
+            "mdl": "Plastics/Plastic.mdl",
+            "sub_identifier": "Plastic"
+          },
+          {
+            "mdl": "Plastics/Plastic_ABS.mdl",
+            "sub_identifier": "Plastic_ABS"
+          },
+          {
+            "mdl": "Plastics/Plastic_Acrylic.mdl",
+            "sub_identifier": "Plastic_Acrylic"
+          },
+          {
+            "mdl": "Plastics/Vinyl.mdl",
+            "sub_identifier": "Vinyl"
+          }
+        ]
+      }
+    },
+    "steel": {
+      "non_visual": {
+        "base": "steel",
+        "coat": "clearcoat",
+        "attribute": "retroreflective"
+      },
+      "physics": {
+        "friction": 0.5,
+        "friction_sigma": 0.06,
+        "density": 7850.0,
+        "density_sigma": 250.0
+      },
+      "visual": {
+        "default": {
+          "mdl": "Metals/Steel_Carbon.mdl",
+          "sub_identifier": "Steel_Carbon"
+        },
+        "candidates": [
+          {
+            "mdl": "Metals/Steel_Carbon.mdl",
+            "sub_identifier": "Steel_Carbon"
+          },
+          {
+            "mdl": "Metals/Steel_Stainless.mdl",
+            "sub_identifier": "Steel_Stainless"
+          },
+          {
+            "mdl": "Metals/Steel_Cast.mdl",
+            "sub_identifier": "Steel_Cast"
+          },
+          {
+            "mdl": "Metals/Steel_Blued.mdl",
+            "sub_identifier": "Steel_Blued"
+          }
+        ]
+      }
+    },
+    "ceramic_glass": {
+      "non_visual": {
+        "base": "ceramic_glass",
+        "coat": "clearcoat",
+        "attribute": "none"
+      },
+      "physics": {
+        "friction": 0.4,
+        "friction_sigma": 0.1,
+        "density": 2400.0,
+        "density_sigma": 180.0
+      },
+      "visual": {
+        "default": {
+          "mdl": "Stone/Ceramic_Smooth_Fired.mdl",
+          "sub_identifier": "Ceramic_Smooth_Fired"
+        },
+        "candidates": [
+          {
+            "mdl": "Stone/Ceramic_Smooth_Fired.mdl",
+            "sub_identifier": "Ceramic_Smooth_Fired"
+          },
+          {
+            "mdl": "Stone/Porcelain_Smooth.mdl",
+            "sub_identifier": "Porcelain_Smooth"
+          },
+          {
+            "mdl": "Stone/Ceramic_Tile_12.mdl",
+            "sub_identifier": "Ceramic_Tile_12"
+          }
+        ]
+      }
+    },
+    "clear_glass": {
+      "non_visual": {
+        "base": "clear_glass",
+        "coat": "clearcoat",
+        "attribute": "single_sided"
+      },
+      "physics": {
+        "friction": 0.3,
+        "friction_sigma": 0.07,
+        "density": 2500.0,
+        "density_sigma": 150.0
+      },
+      "visual": {
+        "default": {
+          "mdl": "Glass/Clear_Glass.mdl",
+          "sub_identifier": "Clear_Glass"
+        },
+        "candidates": [
+          {
+            "mdl": "Glass/Clear_Glass.mdl",
+            "sub_identifier": "Clear_Glass"
+          },
+          {
+            "mdl": "Glass/Glazed_Glass.mdl",
+            "sub_identifier": "Glazed_Glass"
+          },
+          {
+            "mdl": "Glass/Dull_Glass.mdl",
+            "sub_identifier": "Dull_Glass"
+          }
+        ]
+      }
+    },
+    "aluminum": {
+      "non_visual": {
+        "base": "aluminum",
+        "coat": "clearcoat",
+        "attribute": "retroreflective"
+      },
+      "physics": {
+        "friction": 0.45,
+        "friction_sigma": 0.06,
+        "density": 2700.0,
+        "density_sigma": 120.0
+      },
+      "visual": {
+        "default": {
+          "mdl": "Metals/Aluminum_Polished.mdl",
+          "sub_identifier": "Aluminum_Polished"
+        },
+        "candidates": [
+          {
+            "mdl": "Metals/Aluminum_Polished.mdl",
+            "sub_identifier": "Aluminum_Polished"
+          },
+          {
+            "mdl": "Metals/Aluminum_Cast.mdl",
+            "sub_identifier": "Aluminum_Cast"
+          },
+          {
+            "mdl": "Metals/Aluminum_Anodized.mdl",
+            "sub_identifier": "Aluminum_Anodized"
+          },
+          {
+            "mdl": "Metals/Aluminum_Anodized_Black.mdl",
+            "sub_identifier": "Aluminum_Anodized_Black"
+          }
+        ]
+      }
+    },
+    "wood": {
+      "non_visual": {
+        "base": "wood",
+        "coat": "none",
+        "attribute": "none"
+      },
+      "physics": {
+        "friction": 0.55,
+        "friction_sigma": 0.12,
+        "density": 700.0,
+        "density_sigma": 180.0
+      },
+      "visual": {
+        "default": {
+          "mdl": "Wood/Oak.mdl",
+          "sub_identifier": "Oak"
+        },
+        "candidates": [
+          {
+            "mdl": "Wood/Oak.mdl",
+            "sub_identifier": "Oak"
+          },
+          {
+            "mdl": "Wood/Walnut.mdl",
+            "sub_identifier": "Walnut"
+          },
+          {
+            "mdl": "Wood/Birch.mdl",
+            "sub_identifier": "Birch"
+          },
+          {
+            "mdl": "Wood/Cherry.mdl",
+            "sub_identifier": "Cherry"
+          },
+          {
+            "mdl": "Wood/Plywood.mdl",
+            "sub_identifier": "Plywood"
+          }
+        ]
+      }
+    },
+    "rubber": {
+      "non_visual": {
+        "base": "rubber",
+        "coat": "none",
+        "attribute": "none"
+      },
+      "physics": {
+        "friction": 0.9,
+        "friction_sigma": 0.08,
+        "density": 1200.0,
+        "density_sigma": 80.0
+      },
+      "visual": {
+        "default": {
+          "mdl": "Plastics/Rubber_Smooth.mdl",
+          "sub_identifier": "Rubber_Smooth"
+        },
+        "candidates": [
+          {
+            "mdl": "Plastics/Rubber_Smooth.mdl",
+            "sub_identifier": "Rubber_Smooth"
+          },
+          {
+            "mdl": "Plastics/Rubber_Textured.mdl",
+            "sub_identifier": "Rubber_Textured"
+          }
+        ]
+      }
+    },
+    "dirt": {
+      "non_visual": {
+        "base": "dirt",
+        "coat": "none",
+        "attribute": "none"
+      },
+      "physics": {
+        "friction": 0.75,
+        "friction_sigma": 0.12,
+        "density": 1600.0,
+        "density_sigma": 220.0
+      },
+      "visual": {
+        "default": {
+          "mdl": "Natural/Soil_Rocky.mdl",
+          "sub_identifier": "Soil_Rocky"
+        },
+        "candidates": [
+          {
+            "mdl": "Natural/Soil_Rocky.mdl",
+            "sub_identifier": "Soil_Rocky"
+          },
+          {
+            "mdl": "Natural/Dirt.mdl",
+            "sub_identifier": "Dirt"
+          },
+          {
+            "mdl": "Natural/Sand.mdl",
+            "sub_identifier": "Sand"
+          },
+          {
+            "mdl": "Natural/Mulch_Brown.mdl",
+            "sub_identifier": "Mulch_Brown"
+          }
+        ]
+      }
+    },
+    "leaf_grass": {
+      "non_visual": {
+        "base": "leaf_grass",
+        "coat": "none",
+        "attribute": "none"
+      },
+      "physics": {
+        "friction": 0.55,
+        "friction_sigma": 0.15,
+        "density": 250.0,
+        "density_sigma": 100.0
+      },
+      "visual": {
+        "default": {
+          "mdl": "Natural/Grass_Countryside.mdl",
+          "sub_identifier": "Grass_Countryside"
+        },
+        "candidates": [
+          {
+            "mdl": "Natural/Grass_Countryside.mdl",
+            "sub_identifier": "Grass_Countryside"
+          },
+          {
+            "mdl": "Natural/Leaves.mdl",
+            "sub_identifier": "Leaves"
+          },
+          {
+            "mdl": "Natural/Grass_Cut.mdl",
+            "sub_identifier": "Grass_Cut"
+          },
+          {
+            "mdl": "Natural/Grass_Winter.mdl",
+            "sub_identifier": "Grass_Winter"
+          }
+        ]
+      }
+    },
+    "leather": {
+      "non_visual": {
+        "base": "leather",
+        "coat": "paint_clearcoat",
+        "attribute": "none"
+      },
+      "physics": {
+        "friction": 0.7,
+        "friction_sigma": 0.1,
+        "density": 860.0,
+        "density_sigma": 120.0
+      },
+      "visual": {
+        "default": {
+          "mdl": "Textiles/Leather_Brown.mdl",
+          "sub_identifier": "Leather_Brown"
+        },
+        "candidates": [
+          {
+            "mdl": "Textiles/Leather_Brown.mdl",
+            "sub_identifier": "Leather_Brown"
+          },
+          {
+            "mdl": "Textiles/Leather_Black.mdl",
+            "sub_identifier": "Leather_Black"
+          },
+          {
+            "mdl": "Textiles/Leather_Pumpkin.mdl",
+            "sub_identifier": "Leather_Pumpkin"
+          }
+        ]
+      }
+    },
+    "fabric": {
+      "non_visual": {
+        "base": "fabric",
+        "coat": "none",
+        "attribute": "none"
+      },
+      "physics": {
+        "friction": 0.65,
+        "friction_sigma": 0.1,
+        "density": 300.0,
+        "density_sigma": 120.0
+      },
+      "visual": {
+        "default": {
+          "mdl": "Textiles/Linen_Beige.mdl",
+          "sub_identifier": "Linen_Beige"
+        },
+        "candidates": [
+          {
+            "mdl": "Textiles/Linen_Beige.mdl",
+            "sub_identifier": "Linen_Beige"
+          },
+          {
+            "mdl": "Textiles/Cloth_Gray.mdl",
+            "sub_identifier": "Cloth_Gray"
+          },
+          {
+            "mdl": "Textiles/Cloth_Black.mdl",
+            "sub_identifier": "Cloth_Black"
+          },
+          {
+            "mdl": "Textiles/Linen_White.mdl",
+            "sub_identifier": "Linen_White"
+          },
+          {
+            "mdl": "Textiles/Linen_Blue.mdl",
+            "sub_identifier": "Linen_Blue"
+          }
+        ]
+      }
+    },
+    "water": {
+      "non_visual": {
+        "base": "water",
+        "coat": "none",
+        "attribute": "single_sided"
+      },
+      "physics": {
+        "friction": 0.12,
+        "friction_sigma": 0.05,
+        "density": 1000.0,
+        "density_sigma": 0.0
+      },
+      "visual": {
+        "default": {
+          "mdl": "Natural/Water.mdl",
+          "sub_identifier": "Water"
+        },
+        "candidates": [
+          {
+            "mdl": "Natural/Water.mdl",
+            "sub_identifier": "Water"
+          },
+          {
+            "mdl": "Natural/Water_Opaque.mdl",
+            "sub_identifier": "Water_Opaque"
+          }
+        ]
+      }
+    },
+    "stone": {
+      "non_visual": {
+        "base": "stone",
+        "coat": "none",
+        "attribute": "none"
+      },
+      "physics": {
+        "friction": 0.7,
+        "friction_sigma": 0.1,
+        "density": 2600.0,
+        "density_sigma": 200.0
+      },
+      "visual": {
+        "default": {
+          "mdl": "Stone/Marble_Smooth.mdl",
+          "sub_identifier": "Marble_Smooth"
+        },
+        "candidates": [
+          {
+            "mdl": "Stone/Marble_Smooth.mdl",
+            "sub_identifier": "Marble_Smooth"
+          },
+          {
+            "mdl": "Stone/Granite_Light.mdl",
+            "sub_identifier": "Granite_Light"
+          },
+          {
+            "mdl": "Stone/Granite_Dark.mdl",
+            "sub_identifier": "Granite_Dark"
+          },
+          {
+            "mdl": "Stone/Slate.mdl",
+            "sub_identifier": "Slate"
+          },
+          {
+            "mdl": "Stone/Marble.mdl",
+            "sub_identifier": "Marble"
+          }
+        ]
+      }
+    },
+    "brass": {
+      "non_visual": {
+        "base": "brass",
+        "coat": "clearcoat",
+        "attribute": "retroreflective"
+      },
+      "physics": {
+        "friction": 0.5,
+        "friction_sigma": 0.08,
+        "density": 8500.0,
+        "density_sigma": 300.0
+      },
+      "visual": {
+        "default": {
+          "mdl": "Metals/Brass.mdl",
+          "sub_identifier": "Brass"
+        },
+        "candidates": [
+          {
+            "mdl": "Metals/Brass.mdl",
+            "sub_identifier": "Brass"
+          },
+          {
+            "mdl": "Metals/Bronze.mdl",
+            "sub_identifier": "Bronze"
+          }
+        ]
+      }
+    }
+  }
+}

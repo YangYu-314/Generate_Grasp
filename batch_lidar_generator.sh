@@ -1,14 +1,18 @@
 #!/bin/bash
-#SBATCH --job-name=gen_lidar
-#SBATCH --output=logs/%x_%A_%a.out
-#SBATCH --error=logs/%x_%A_%a.err
-#SBATCH --array=0-18
+#SBATCH --job-name=gen_lidar_fibonacci
+#SBATCH --output=log/%x_%A_%a.out
+#SBATCH --error=log/%x_%A_%a.err
+#SBATCH --array=0-77
 #SBATCH --time=01:00:00
 #SBATCH --ntasks=1
-#SBATCH --gpus=1
+#SBATCH --gpus=rtx_4090:1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem-per-cpu=8G
 #SBATCH --tmp=20G
+
+# Batch script for LiDAR generation - processes multiple objects in parallel
+# Uses SLURM job arrays to distribute work across multiple GPUs
+# Each task processes a chunk of object IDs sequentially within the same GPU
 
 set -euo pipefail
 
@@ -16,11 +20,11 @@ set -euo pipefail
 SIF_IMAGE="/cluster/scratch/yangyu1/isaaclab_1.0.sif"
 
 HOST_CODE_DIR="/cluster/home/yangyu1/Isaac/Generate_Grasp"
-HOST_DATA_DIR="/cluster/scratch/yangyu1/datasets/converted"
+HOST_DATA_DIR="/cluster/scratch/yangyu1/dataset_obj/rotate"
 HOST_ASSETS_DIR="/cluster/scratch/yangyu1/isaacsim_assets"
-HOST_OUTPUT_DIR="/cluster/scratch/yangyu1/lidar_output"
+HOST_OUTPUT_DIR="/cluster/scratch/yangyu1/lidar_output_fibonacci"
 
-HOST_CACHE_DIR="/cluster/scratch/yangyu1/.cache_parallel_lidar/${SLURM_ARRAY_TASK_ID}"
+HOST_CACHE_DIR="/cluster/scratch/yangyu1/.cache_batch_lidar/${SLURM_ARRAY_TASK_ID}"
 HOST_KIT_CACHE_DIR="${HOST_CACHE_DIR}/kit-cache"
 
 CONTAINER_CODE="/code"
@@ -35,10 +39,8 @@ INPUT_ROOT_IN_CONTAINER="${CONTAINER_DATA}"
 ASSETS_ROOT_PATH="${CONTAINER_ASSETS}/Assets/Isaac/5.1"
 
 # ================= CHUNK CALCULATION =================
-# TOTAL_Start=0
-# TOTAL_END=3040
-TOTAL_Start=2575
-TOTAL_END=2612
+TOTAL_Start=0
+TOTAL_END=3040
 TOTAL_ITEMS=$((TOTAL_END - TOTAL_Start + 1))
 
 NUM_TASKS=$((SLURM_ARRAY_TASK_MAX - SLURM_ARRAY_TASK_MIN + 1))
@@ -66,7 +68,7 @@ echo "Output Directory: ${HOST_OUTPUT_DIR}"
 mkdir -p "${HOST_CACHE_DIR}"
 mkdir -p "${HOST_KIT_CACHE_DIR}"
 mkdir -p "${HOST_OUTPUT_DIR}"
-mkdir -p logs
+mkdir -p log
 
 # ================= ENV VARIABLES =================
 
@@ -81,19 +83,15 @@ export EXP_PATH="${CONTAINER_CACHE}"
 export OMNI_ASSETS_ROOT="${CONTAINER_CODE}/assets_root"
 
 # ================= RUN =================
-
-# 修改说明：使用 Shell 循环逐个 ID 启动 Python。
-# 这样每次处理完一个文件，Python 进程完全退出，强制回收所有显存和 CUDA 状态。
-# 只有这样才能避免 Isaac Sim RTX Renderer 的内存泄漏导致的 CUDA Error。
+# Batch process LiDAR data by iterating through object IDs.
+# Each ID is processed in a separate Isaac Sim instance to ensure complete cleanup
+# and avoid CUDA/memory issues from long-running processes.
 
 for CURRENT_ID in $ID_LIST; do
     echo "----------------------------------------------------------------"
     echo "Starting Process for Object ID: ${CURRENT_ID} at $(date)"
 
-    # 注意：这里加了 '|| echo ...'
-    # 因为 set -e 开启了，如果 apptainer 返回错误（比如某个文件坏了），脚本会直接退出。
-    # 加上这个逻辑可以保证即使一个 ID 失败，也会继续跑下一个 ID。
-    
+    # Error handling: if one ID fails, continue with the next one
     apptainer exec --nv \
         --home "${HOST_CACHE_DIR}" \
         --env ISAAC_ASSETS_PATH="${ASSETS_ROOT_PATH}" \
@@ -111,6 +109,10 @@ for CURRENT_ID in $ID_LIST; do
         --include-bottom \
         --frames 50 \
         --warmup 10 \
+        --cameras 8 \
+        --camera-distance 0.8 \
+        --camera-warmup 3 \
+        --camera-max-depth 2.0 \
         --visualize || echo "[WARNING] Failed to process ID: ${CURRENT_ID}"
 
 done

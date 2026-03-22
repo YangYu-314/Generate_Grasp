@@ -3,8 +3,16 @@ Dataset/
 outputs/
 copy/
 logs/
+log/
 test/
 GraspGen/runs/
+__pycache__/
+
+# Local one-off test helpers
+batch_build_usd_without_nonvisual_0001.sh
+batch_lidar_rgbd_test_0001.sh
+test_lidar_generator.sh
+test_lidar_rgbd_0001.sh
 
 Generator/configs
 GraspDataGen/datagen_sim_data
