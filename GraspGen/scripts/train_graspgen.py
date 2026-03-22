@@ -525,6 +525,8 @@ def train(rank, cfg):
 @hydra.main(config_path=".", config_name="lidar_config_xyz", version_base="1.3")
 def main(cfg: DictConfig) -> None:
 
+    seed_before_extra = cfg.data.random_seed
+
     # Optionally merge an extra user config YAML passed via environment.
     # This lets us run multiple experiments by pointing to different YAMLs
     # without changing the code or base config.
@@ -532,9 +534,18 @@ def main(cfg: DictConfig) -> None:
     if extra_cfg_path:
         logger.info(f"Loading extra config from {extra_cfg_path}")
         extra_cfg = OmegaConf.load(extra_cfg_path)
-        # Extra YAML overrides the base config, but
-        # command-line overrides (already in cfg) keep precedence.
-        cfg = OmegaConf.merge(extra_cfg, cfg)
+        # 只用 extra YAML 覆盖与数据/模型相关的 section，
+        # 避免把命令行里传进来的 train.log_dir 等训练超参覆盖掉。
+        for key in extra_cfg.keys():
+            if key == "train":
+                # 保留 CLI 里传入的 train.* 覆盖优先级，例如 log_dir、batch_size 等
+                continue
+            if key in cfg:
+                cfg[key] = OmegaConf.merge(cfg[key], extra_cfg[key])
+            else:
+                cfg[key] = extra_cfg[key]
+        # 总是恢复 merge 之前的 random_seed（你保证会用 CLI 覆盖）
+        cfg.data.random_seed = seed_before_extra
 
     # TODO - Unify this later to a single gripper name and variable
     if cfg.train.model_name == "diffusion":

@@ -7,17 +7,23 @@ It handles the conversion of quaternion orientations to transformation matrices 
 maps confidence scores to success flags.
 
 Usage:
-    python convert_yaml_to_json.py <yaml_file> [json_file] [max_grasps]
+    python convert_yaml_to_json.py <yaml_file> [json_file] [options]
     
 Examples:
-    # Convert with default JSON filename
+    # Convert with default JSON filename (uses grasp position/orientation)
     python convert_yaml_to_json.py grasp_data.yaml
     
     # Convert with custom JSON filename
     python convert_yaml_to_json.py grasp_data.yaml output.json
     
+    # Convert using pregrasp position/orientation
+    python convert_yaml_to_json.py grasp_data.yaml output.json --use-pregrasp
+    
     # Convert only first 100 grasps
-    python convert_yaml_to_json.py grasp_data.yaml output.json 100
+    python convert_yaml_to_json.py grasp_data.yaml output.json --max-grasps 100
+    
+    # Specify gripper config
+    python convert_yaml_to_json.py grasp_data.yaml output.json --gripper-config config.yaml
 """
 
 import yaml
@@ -52,8 +58,16 @@ def quaternion_to_matrix(position, xyz, w):
     
     return transform_matrix.tolist()
 
-def convert_yaml_to_json(yaml_path, json_path, max_grasps=None, gripper_config_path=None):
-    """Convert YAML grasp file to JSON graspgen format."""
+def convert_yaml_to_json(yaml_path, json_path, max_grasps=None, gripper_config_path=None, use_pregrasp=False):
+    """Convert YAML grasp file to JSON graspgen format.
+    
+    Args:
+        yaml_path: Path to input YAML file
+        json_path: Path to output JSON file
+        max_grasps: Maximum number of grasps to convert (None for all)
+        gripper_config_path: Path to gripper configuration YAML
+        use_pregrasp: If True, use pregrasp_position/pregrasp_orientation; else use position/orientation
+    """
     
     print(f"Loading YAML file: {yaml_path}")
     with open(yaml_path, 'r') as f:
@@ -65,7 +79,7 @@ def convert_yaml_to_json(yaml_path, json_path, max_grasps=None, gripper_config_p
     
     # Extract gripper information
     gripper_file = yaml_data['gripper_file']
-    gripper_name = "onrobot_rg6"  # Extract from gripper file name
+    gripper_name = "franka_panda"  # Extract from gripper file name
     
     # Load gripper config if provided
     gripper_config = {}
@@ -75,8 +89,8 @@ def convert_yaml_to_json(yaml_path, json_path, max_grasps=None, gripper_config_p
             gripper_config = yaml.safe_load(f)
     
     # Extract gripper parameters from config or use defaults
-    width = gripper_config.get('width', 0.151431)
-    depth = gripper_config.get('depth', 0.166767)
+    width = gripper_config.get('width', 0.10537486)
+    depth = gripper_config.get('depth', 0.10527314)
     transform_offset_raw = gripper_config.get('transform_offset_from_asset_to_graspgen_convention', 
                                             [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
     
@@ -116,8 +130,12 @@ def convert_yaml_to_json(yaml_path, json_path, max_grasps=None, gripper_config_p
             break
             
         # Extract position and orientation
-        position = np.array(grasp_data['position'])
-        orientation = grasp_data['orientation']
+        if use_pregrasp:
+            position = np.array(grasp_data.get('pregrasp_position', grasp_data['position']))
+            orientation = grasp_data.get('pregrasp_orientation', grasp_data['orientation'])
+        else:
+            position = np.array(grasp_data['position'])
+            orientation = grasp_data['orientation']
         xyz = np.array(orientation['xyz'])
         w = orientation['w']
         
@@ -168,33 +186,35 @@ def convert_yaml_to_json(yaml_path, json_path, max_grasps=None, gripper_config_p
     print(f"  Gripper config: {gripper_config_path if gripper_config_path else 'default values'}")
 
 def main():
-    if len(sys.argv) < 2:
-        print("Usage: python convert_yaml_to_json.py <yaml_file> [json_file] [max_grasps] [gripper_config]")
-        print("\nExamples:")
-        print("  python convert_yaml_to_json.py grasp_data.yaml")
-        print("  python convert_yaml_to_json.py grasp_data.yaml output.json")
-        print("  python convert_yaml_to_json.py grasp_data.yaml output.json 100")
-        print("  python convert_yaml_to_json.py grasp_data.yaml output.json 100 config/grippers/robotiq_2f_85.yaml")
-        sys.exit(1)
+    import argparse
     
-    yaml_path = sys.argv[1]
+    parser = argparse.ArgumentParser(
+        description='Convert YAML grasp file to JSON graspgen format.'
+    )
+    parser.add_argument('yaml_file', help='Input YAML file')
+    parser.add_argument('json_file', nargs='?', help='Output JSON file (default: input with .json extension)')
+    parser.add_argument('--max-grasps', type=int, default=None, help='Maximum number of grasps to convert')
+    parser.add_argument('--gripper-config', type=str, default=None, help='Path to gripper configuration YAML')
+    parser.add_argument('--use-pregrasp', action='store_true', help='Use pregrasp_position/pregrasp_orientation instead of position/orientation')
     
-    if len(sys.argv) >= 3:
-        json_path = sys.argv[2]
+    args = parser.parse_args()
+    
+    yaml_path = args.yaml_file
+    
+    if args.json_file:
+        json_path = args.json_file
     else:
         # Create JSON filename from YAML filename
         yaml_file = Path(yaml_path)
-        json_path = yaml_file.with_suffix('.json')
+        json_path = str(yaml_file.with_suffix('.json'))
     
-    max_grasps = None
-    if len(sys.argv) >= 4:
-        max_grasps = int(sys.argv[3])
-    
-    gripper_config_path = None
-    if len(sys.argv) >= 5:
-        gripper_config_path = sys.argv[4]
-    
-    convert_yaml_to_json(yaml_path, json_path, max_grasps, gripper_config_path)
+    convert_yaml_to_json(
+        yaml_path, 
+        json_path, 
+        max_grasps=args.max_grasps,
+        gripper_config_path=args.gripper_config,
+        use_pregrasp=args.use_pregrasp
+    )
 
 if __name__ == "__main__":
     main()

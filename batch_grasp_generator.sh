@@ -1,13 +1,13 @@
 #!/bin/bash
-#SBATCH --job-name=generate_grasp_parallel
-#SBATCH --output=logs/%x_%A_%a.out 
-#SBATCH --error=logs/%x_%A_%a.err
-#SBATCH --array=0-152            
+#SBATCH --job-name=generate_grasp_origin_onrobot
+#SBATCH --output=log/%x_%A_%a.out 
+#SBATCH --error=log/%x_%A_%a.err
+#SBATCH --array=0-152
 #SBATCH --time=04:00:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem-per-cpu=16G
-#SBATCH --gpus=1
+#SBATCH --gpus=rtx_4090:1
 #SBATCH --tmp=20G
 
 set -euo pipefail
@@ -16,8 +16,8 @@ set -euo pipefail
 SIF_IMAGE="/cluster/scratch/yangyu1/isaaclab_1.0.sif"
 
 HOST_CODE_DIR="/cluster/home/yangyu1/Isaac/Generate_Grasp"
-HOST_DATASET_DIR="/cluster/scratch/yangyu1/datasets"
-HOST_OUTPUT_DIR="/cluster/scratch/yangyu1/grasp_output_2"
+HOST_DATASET_DIR="/cluster/scratch/yangyu1/dataset_obj"
+HOST_OUTPUT_DIR="/cluster/scratch/yangyu1/grasp_origin_onrobot"
 HOST_CACHE_DIR="/cluster/scratch/yangyu1/.cache_grasp/${SLURM_ARRAY_TASK_ID}"
 
 CONTAINER_CODE="/code"
@@ -30,10 +30,16 @@ SCRIPT_IN_CONTAINER="${CONTAINER_CODE}/GraspDataGen/scripts/graspgen/datagen.py"
 # ================= MKDIR =================
 mkdir -p "${HOST_OUTPUT_DIR}"
 mkdir -p "${HOST_CACHE_DIR}"
-mkdir -p logs
+mkdir -p log
 
-mkdir -p "${HOST_CACHE_DIR}/warp_cache"
-mkdir -p "${HOST_CACHE_DIR}/xdg_cache"
+mkdir -p "${HOST_CACHE_DIR}/user" \
+         "${HOST_CACHE_DIR}/data" \
+         "${HOST_CACHE_DIR}/cache" \
+         "${HOST_CACHE_DIR}/logs" \
+         "${HOST_CACHE_DIR}/server" \
+         "${HOST_CACHE_DIR}/documents" \
+         "${HOST_CACHE_DIR}/warp_cache" \
+         "${HOST_CACHE_DIR}/xdg_cache"
 
 # Calculate chunk filename based on SLURM_ARRAY_TASK_ID
 CHUNK_ID_FORMATTED=$(printf "%03d" ${SLURM_ARRAY_TASK_ID})
@@ -55,7 +61,7 @@ export OMNI_LOGS_DIR=${CONTAINER_CACHE}/logs && \
 /isaac-sim/python.sh ${SCRIPT_IN_CONTAINER} \
 --gripper_config onrobot_rg6 \
 --object_scales_json ${CHUNK_JSON_PATH_CONTAINER} \
---object_root ${CONTAINER_DATA}/converted \
+--object_root ${CONTAINER_DATA}/origin/combine \
 --num_grasps 2000 \
 --max_num_envs 2000 \
 --sim_output_folder ${CONTAINER_OUTPUT}/datagen_sim_data \

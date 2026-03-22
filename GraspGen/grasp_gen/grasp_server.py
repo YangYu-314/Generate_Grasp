@@ -17,7 +17,6 @@ from pathlib import Path
 
 from grasp_gen.dataset.dataset import collate
 from grasp_gen.models.grasp_gen import GraspGen
-from grasp_gen.models.m2t2 import M2T2
 from grasp_gen.utils.point_cloud_utils import knn_points, point_cloud_outlier_removal
 from grasp_gen.robot import load_control_points_for_visualization
 from grasp_gen.utils.logging_config import get_logger
@@ -61,6 +60,10 @@ class GraspGenSampler:
         self.cfg = cfg
         # Initialize model and load checkpoint
         if cfg.eval.model_name == "m2t2":
+            # NOTE: Import M2T2 lazily to avoid requiring pointnet2_ops
+            # when using only diffusion-discriminator models.
+            from grasp_gen.models.m2t2 import M2T2
+
             model = M2T2.from_config(cfg.m2t2)
             ckpt = torch.load(cfg.eval.checkpoint)
             model.load_state_dict(ckpt["model"])
@@ -167,7 +170,7 @@ class GraspGenSampler:
     @torch.inference_mode()
     def sample(
         self,
-        obj_pcd: np.ndarray,
+        obj_pcd: np.ndarray | torch.Tensor,
         threshold: float = -1.0,
         num_grasps: int = 200,
         remove_outliers: bool = True,
@@ -183,12 +186,26 @@ class GraspGenSampler:
             grasp_contacts: torch.tensor of shape (M, 3)
         """
 
-        if remove_outliers:
-            obj_pcd, _ = point_cloud_outlier_removal(obj_pcd)
+        # Ensure tensor input and preserve device (run_inference passes CUDA tensors)
+        if isinstance(obj_pcd, np.ndarray):
+            obj_pcd = torch.from_numpy(obj_pcd).float()
 
-        obj_pcd_center = obj_pcd.mean(axis=0)
-        obj_pts_color = torch.zeros_like(obj_pcd)
-        obj_mean_points = obj_pcd - obj_pcd_center[None]
+        # Optionally remove outliers – only safe for 3D geometry, so we apply it
+        # on the first 3 channels and keep any extra channels unchanged.
+        if remove_outliers:
+            filtered_xyz, _ = point_cloud_outlier_removal(obj_pcd[:, :3])
+            # Replace only xyz with filtered xyz; if other channels exist, drop
+            # them to keep shapes consistent with the filtered geometry.
+            obj_pcd = filtered_xyz
+
+        # Use only the first 3 channels to compute the geometric center
+        obj_pcd_center = obj_pcd[:, :3].mean(dim=0)
+        # Center the point cloud in xyz; keep extra channels (if any) unchanged
+        obj_mean_points = obj_pcd.clone()
+        obj_mean_points[:, :3] = obj_mean_points[:, :3] - obj_pcd_center[None]
+
+        # Dummy color feature (not used by diffusion-discriminator path)
+        obj_pts_color = torch.zeros_like(obj_pcd[..., :3])
 
         data = {}
         data["task"] = "pick"

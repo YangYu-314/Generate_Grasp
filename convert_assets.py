@@ -33,7 +33,7 @@ OUTPUT_USD = DATASET_ROOT / "converted" / "usd"
 MATERIAL_DIR = DATASET_ROOT / "material"
 MATERIAL_PROPS_PATH = ROOT_DIR / "material_properties.json"
 
-SCALE_RELAXATION = 0.95  # shrink slightly to avoid too tight fitting
+SCALE_RELAXATION = 0.99  # shrink slightly to avoid too tight fitting
 # If the ratio between the largest/smallest axis scale is below this, treat axes as already aligned
 SCALE_ALIGNMENT_SPREAD = 1.2
 _SIM_APP = None
@@ -96,19 +96,21 @@ ISAAC_MATERIALS_MDL = {
 }
 
 DATASET_TO_ISAAC = {
+    # base, coat, retro params drive RTX LiDAR intensity; make metals more reflective
     "Plastic": ("plastic", "paint", "none"),
-    "Metal": ("steel", "none", "none"),
+    "Metal": ("steel", "clearcoat", "retroreflective"),
     "Ceramic": ("ceramic_glass", "clearcoat", "none"),
-    "Stainless Metal": ("steel", "clearcoat", "none"),
+    "Stainless Metal": ("steel", "clearcoat", "retroreflective"),
     "Glass": ("clear_glass", "clearcoat", "single_sided"),
-    "Stainless Steel": ("steel", "clearcoat", "none"),
-    "Steel": ("steel", "none", "none"),
+    "Stainless Steel": ("steel", "clearcoat", "retroreflective"),
+    "Steel": ("steel", "clearcoat", "retroreflective"),
+
     "Water": ("water", "none", "single_sided"),
     "Plastic with foam padding": ("plastic", "paint", "none"),
     "Rubber": ("rubber", "none", "none"),
     "Fabric": ("fabric", "none", "none"),
     "Soil": ("dirt", "none", "none"),
-    "Foam": ("plastic", "none", "none"),
+    "Foam": ("plastic", "none", "none"), 
     "Foam and Leather": ("leather", "paint_clearcoat", "none"),
     "Rubber and Copper": ("rubber", "none", "none"),
     "Foam with leather cover": ("leather", "paint_clearcoat", "none"),
@@ -116,14 +118,14 @@ DATASET_TO_ISAAC = {
     "Plastic/Fabric": ("fabric", "paint", "none"),
     "Foam with leather or fabric cover": ("leather", "paint_clearcoat", "none"),
     "Silicone": ("rubber", "none", "none"),
-    "Aluminum": ("aluminum", "clearcoat", "none"),
+    "Aluminum": ("aluminum", "clearcoat", "retroreflective"),
     "Organic": ("leaf_grass", "none", "none"),
     "Foam with Leather Cover": ("leather", "paint_clearcoat", "none"),
     "Foam and Leatherette": ("leather", "paint_clearcoat", "none"),
     "Leather": ("leather", "paint_clearcoat", "none"),
     "Organic Material": ("leaf_grass", "none", "none"),
     "Water or Soil": ("mud", "none", "none"),
-    "Plastic and Metal": ("plastic", "clearcoat", "none"),
+    "Plastic and Metal": ("plastic", "clearcoat", "retroreflective"),
 }
 
 
@@ -301,6 +303,7 @@ def merge_parts_to_obj(object_id: str, scale: np.ndarray, part_labels: List[int]
     merged.export(out_path)
     return True
 
+
 def load_scaled_parts(object_id: str, scale: np.ndarray, parts_meta: List[Dict[str, object]]) -> List[Dict[str, object]]:
     """Load, scale, and collect per-part mesh data."""
     part_dir = MESH_PATH / object_id / "objs"
@@ -329,6 +332,7 @@ def load_scaled_parts(object_id: str, scale: np.ndarray, parts_meta: List[Dict[s
             }
         )
     return parts
+
 
 def merge_parts_data(parts: List[Dict[str, object]]) -> trimesh.Trimesh:
     """Merge already scaled part meshes into a single Trimesh."""
@@ -402,6 +406,7 @@ def write_usd_from_parts(
     default_friction: float,
     default_density: float,
     collision_approx: str,
+    is_rotate: bool
 ) -> None:
     """Create USD with per-part meshes, visual + non-visual + physics materials."""
     ensure_sim_app()
@@ -420,7 +425,8 @@ def write_usd_from_parts(
     physx_body.GetEnableCCDAttr().Set(True)
     # Disable gravity via PhysX API attribute to match usd_dataset behavior
     physx_body.GetDisableGravityAttr().Set(True)
-    obj_xform.AddRotateXYZOp().Set((90.0, 0.0, 0.0))
+    if is_rotate:
+        obj_xform.AddRotateXYZOp().Set((90.0, 0.0, 0.0))
 
     # Material caches to avoid duplicates
     visual_cache: Dict[str, UsdShade.Material] = {}
@@ -483,6 +489,8 @@ def write_usd_from_parts(
         # Physics material per part (density can vary), follow GraspDataGen style
         part_friction = get_material_friction(material_name, default_friction)
         part_density = parse_density(part.get("density"), default_density)
+        # part_friction = 1.0
+        # part_density = 1000.0
         phys_mat_path = Sdf.Path(f"{phys_scope_path}/{mat_token}_part{label}")
         phys_mat = UsdShade.Material.Define(stage, phys_mat_path)
         mat_api = UsdPhysics.MaterialAPI.Apply(phys_mat.GetPrim())
@@ -505,7 +513,14 @@ def write_usd_from_parts(
     stage.GetRootLayer().Save()
 
 
-def process_one(object_id: str, friction: float, density: float, collision_approx: str) -> None:
+def process_one(object_id: str, friction: float, density: float, collision_approx: str, is_rotate: bool) -> None:
+    obj_out = OUTPUT_OBJ / f"{object_id}.obj"
+    usd_out = OUTPUT_USD / f"{object_id}.usd"
+
+    if obj_out.exists() and usd_out.exists():
+        print(f"[Skip] {object_id}: outputs exist -> {obj_out.name}, {usd_out.name}")
+        return
+
     print(f"[Step] Reading metadata for {object_id}")
     meta = read_object_json(f"{object_id}.json")
     parts_meta = meta["parts"]
@@ -532,11 +547,17 @@ def process_one(object_id: str, friction: float, density: float, collision_appro
         return
     merged = merge_parts_data(parts)
     obj_out.parent.mkdir(parents=True, exist_ok=True)
+
+    if is_rotate:
+        angle = np.deg2rad(90.0)
+        R = trimesh.transformations.rotation_matrix(angle, [1.0, 0.0, 0.0])
+        merged.apply_transform(R)
+
     merged.export(obj_out)
 
     print(f"[Step] Writing USD with per-part meshes -> {OUTPUT_USD}")
     usd_out = OUTPUT_USD / f"{object_id}.usd"
-    write_usd_from_parts(object_id, parts, scale, usd_out, friction, density, collision_approx=collision_approx)
+    write_usd_from_parts(object_id, parts, scale, usd_out, friction, density, collision_approx=collision_approx, is_rotate=is_rotate)
     print(f"[OK] {object_id}: OBJ->{obj_out}, USD->{usd_out}, scale={scale.round(4)}")
 
 
@@ -559,6 +580,11 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Output root directory (default: <root>/converted).",
     )
+    parser.add_argument(
+        "--rotate-merged-obj",
+        action="store_true",
+        help="Rotate merged OBJ mesh by +90 deg about X before export (USD still rotates root).",
+    )
     return parser.parse_args()
 
 
@@ -579,7 +605,7 @@ def main() -> None:
     for object_id in ids:
         print(f"[Info] Start processing {object_id}")
         try:
-            process_one(object_id, friction=args.friction, density=args.density, collision_approx=args.collision_approx)
+            process_one(object_id, friction=args.friction, density=args.density, collision_approx=args.collision_approx, is_rotate=args.rotate_merged_obj)
         except Exception as exc:
             print(f"[Error] {object_id}: {exc}")
     if _SIM_APP is not None:

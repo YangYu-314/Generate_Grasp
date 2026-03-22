@@ -11,7 +11,7 @@ import json
 import numpy as np
 import trimesh
 from pathlib import Path
-from typing import Dict, List, Tuple, Iterable
+from typing import Dict, List, Tuple, Iterable, Optional
 import itertools
 from scipy.spatial import cKDTree
 import matplotlib
@@ -21,7 +21,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 # ================= Configuration =================
 # Adjust these paths to match your cluster environment
-DATASET_ROOT = Path("/cluster/scratch/yangyu1/datasets")
+DATASET_ROOT = Path("/cluster/scratch/yangyu1/dataset_obj")
 JSON_PATH = DATASET_ROOT / "json"
 MESH_PATH = DATASET_ROOT / "mesh"
 MATERIAL_PROPS_PATH = Path("/cluster/home/yangyu1/Isaac/Generate_Grasp/material_properties.json")
@@ -144,6 +144,137 @@ def read_object_json(file_name: str) -> Dict[str, object]:
         data = json.load(fh)
     return data # Direct return for simpler usage
 
+# ================= Voxel Downsampling =================
+
+def adaptive_voxel_downsample(data: np.ndarray, target_count: int, voxel_size_init: float = 0.001) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Adaptively downsamples using voxel grid to approach target_count.
+    Uses binary search on voxel_size to find the best size that yields point count close to target.
+    Then uses resample_to_target for final precise adjustment.
+    
+    Returns: downsampled_data, selected_indices
+    """
+    if len(data) <= target_count:
+        # No need to downsample
+        return data, np.arange(len(data), dtype=np.int32)
+    
+    # Binary search for voxel_size that gives us close to target_count
+    voxel_size_min = 0.0005  # very small, almost no downsampling
+    voxel_size_max = 0.1     # very large, aggressive downsampling
+    
+    points_xyz = data[:, :3]
+    scene_scale = np.linalg.norm(points_xyz.max(axis=0) - points_xyz.min(axis=0))
+    voxel_size_max = scene_scale * 0.5  # Adaptive max based on scene size
+    
+    best_voxel_size = voxel_size_init
+    best_count = len(data)
+    
+    # Binary search: find voxel_size that gets us close to target
+    for iteration in range(20):  # Usually converges in <10 iterations
+        voxel_size = (voxel_size_min + voxel_size_max) / 2
+        
+        # Count how many points we'd get with this voxel_size
+        min_bound = points_xyz.min(axis=0)
+        voxel_indices = ((points_xyz - min_bound) / voxel_size).astype(np.int32)
+        voxel_dict = {}
+        for i, voxel_idx in enumerate(voxel_indices):
+            voxel_key = tuple(voxel_idx)
+            if voxel_key not in voxel_dict:
+                voxel_dict[voxel_key] = i
+        
+        count = len(voxel_dict)
+        
+        if abs(count - target_count) < abs(best_count - target_count):
+            best_count = count
+            best_voxel_size = voxel_size
+        
+        if count > target_count:
+            # Too few voxels (too large voxel_size), need smaller voxels
+            voxel_size_min = voxel_size
+        else:
+            # Too many voxels (too small voxel_size), need larger voxels
+            voxel_size_max = voxel_size
+        
+        # Early exit if close enough
+        if abs(count - target_count) <= max(1, target_count * 0.05):  # Within 5%
+            break
+    
+    # Apply best voxel_size
+    downsampled, indices = voxel_downsample(data, voxel_size=best_voxel_size)
+    
+    print(f"Adaptive voxel_size: {best_voxel_size:.6f}, got {len(downsampled)} points (target {target_count})")
+    
+    return downsampled, indices
+
+def voxel_downsample(data: np.ndarray, voxel_size: float = 0.001) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Downsamples point cloud using voxel grid by averaging.
+    Works with (N, 3), (N, 4), (N, 6) etc - voxelizes on first 3 columns only.
+    For each voxel, averages all points within it (including intensity channel).
+    Returns: downsampled_data, indices_of_first_point_in_each_voxel
+    """
+    if len(data) == 0:
+        return data, np.array([], dtype=np.int32)
+    
+    # Voxelize based on XYZ (first 3 columns)
+    points_xyz = data[:, :3]
+    min_bound = points_xyz.min(axis=0)
+    
+    # Compute voxel indices for each point
+    voxel_indices = ((points_xyz - min_bound) / voxel_size).astype(np.int32)
+    
+    # Create a dictionary to store all points per voxel
+    voxel_dict = {}
+    for i, voxel_idx in enumerate(voxel_indices):
+        voxel_key = tuple(voxel_idx)
+        if voxel_key not in voxel_dict:
+            voxel_dict[voxel_key] = []
+        voxel_dict[voxel_key].append(i)
+    
+    # Average points in each voxel
+    downsampled_list = []
+    selected_indices_list = []
+    for voxel_key, indices in voxel_dict.items():
+        # Average all columns of points in this voxel
+        averaged_point = data[indices].mean(axis=0)
+        downsampled_list.append(averaged_point)
+        # Use the first point's index as representative
+        selected_indices_list.append(indices[0])
+    
+    downsampled = np.array(downsampled_list, dtype=data.dtype)
+    selected_indices = np.array(selected_indices_list, dtype=np.int32)
+    
+    return downsampled, selected_indices
+
+def resample_to_target(points: np.ndarray, target_count: int) -> np.ndarray:
+    """
+    Resamples points to exactly target_count.
+    If points > target_count, randomly sample.
+    If points < target_count, use random duplication with small jitter.
+    """
+    current_count = len(points)
+    
+    if current_count == target_count:
+        return points
+    elif current_count > target_count:
+        # Random sampling
+        indices = np.random.choice(current_count, target_count, replace=False)
+        return points[indices]
+    else:
+        # Need to fill: duplicate with small jitter
+        result = np.empty((target_count, points.shape[1]), dtype=points.dtype)
+        
+        # First, copy all original points
+        result[:current_count] = points
+        
+        # Fill remaining with duplicates + small jitter
+        remaining = target_count - current_count
+        duplicate_indices = np.random.choice(current_count, remaining, replace=True)
+        jitter = np.random.normal(0, 1e-6, (remaining, points.shape[1]))
+        result[current_count:] = points[duplicate_indices] + jitter
+        
+        return result
+
 # ================= Core Processing Class =================
 
 class GeometryPhysicsMapper:
@@ -228,36 +359,65 @@ class GeometryPhysicsMapper:
         else:
             print(f"[Warn] No geometry loaded for {self.object_id}")
 
-    def process_lidar(self, lidar_path: Path) -> np.ndarray:
+    def process_lidar(self, lidar_path: Path, target_num_points: int = 8192) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray]]:
         """
-        Reads lidar npy, queries tree, returns (N, 5) array.
+        Reads lidar npy, optionally applies voxel downsampling, resamples to target count, appends physics properties.
+        
+        Returns: (xyz_only, xyz_intensity, xyz_physics)
+                 - xyz_only: (N, 3) = [x, y, z]
+                 - xyz_intensity: (N, 4) = [x, y, z, intensity]
+                 - xyz_physics: (N, 6) = [x, y, z, density, friction, variance]
         """
         if self.tree is None:
-            return None
+            return None, None, None
         
-        # Load Points (N, 3)
+        # Load Points - handle both (N, 3) and (N, 4) formats
         try:
-            points = np.load(lidar_path)
-            if points.ndim != 2 or points.shape[1] != 3:
-                # Handle cases where lidar might be (N, 6) or transposed
-                points = points[:, :3]
+            data = np.load(lidar_path)
+            if data.ndim != 2:
+                print(f"[Error] Lidar data has unexpected shape: {data.shape}")
+                return None, None, None
+            
+            # Ensure we have (N, 4): xyz + intensity
+            if data.shape[1] == 3:
+                # Add zeros for intensity if not present
+                intensity_col = np.zeros((len(data), 1))
+                data = np.hstack([data, intensity_col])
+            elif data.shape[1] >= 4:
+                # Keep only first 4 columns
+                data = data[:, :4]
+            
         except Exception as e:
             print(f"[Error] Failed to load lidar {lidar_path}: {e}")
-            return None
+            return None, None, None
             
-        if len(points) == 0:
-            return np.zeros((0, 5))
+        if len(data) == 0:
+            return np.zeros((0, 3)), np.zeros((0, 4)), np.zeros((0, 6))
 
-        # Query Tree (Batch)
-        # k=1, jobs=-1 (use all cores)
-        # distance_upper_bound: points too far from mesh get default
-        dists, hits = self.tree.query(points, k=1, workers=1, distance_upper_bound=self.max_neighbor_dist)
-         
-        # Prepare result array: [x, y, z, density, friction, variance]
-        result = np.zeros((len(points), 6), dtype=np.float32)
-        result[:, :3] = points
+        print(f"  Original points: {len(data)}")
         
-        # Handle hits
+        # Adaptively downsample to approach target (then fine-tune with resample_to_target)
+        if len(data) > target_num_points:
+            data, _ = adaptive_voxel_downsample(data, target_num_points, voxel_size_init=0.001)
+        
+        # Final resampling to exact target count (usually very little adjustment needed now)
+        data = resample_to_target(data, target_num_points)
+        print(f"After final resampling: {len(data)}")
+        
+        # Extract components
+        points_xyz = data[:, :3]
+        intensity = data[:, 3]
+        
+        # Query Tree for physics properties
+        dists, hits = self.tree.query(points_xyz, k=1, workers=1, distance_upper_bound=self.max_neighbor_dist)
+         
+        # Prepare result arrays
+        result_xyz = points_xyz.astype(np.float32)
+        result_intensity = data.astype(np.float32)  # [x, y, z, intensity]
+        result_physics = np.zeros((len(data), 6), dtype=np.float32)
+        result_physics[:, :3] = points_xyz
+        
+        # Handle hits for physics properties
         valid_mask = np.isfinite(dists) & (hits < len(self.part_indices))
         
         if np.any(valid_mask):
@@ -268,16 +428,13 @@ class GeometryPhysicsMapper:
             # Map part list index -> physics properties
             densities = np.array(self.density_lookup)[part_idxs]
             frictions = np.array(self.friction_lookup)[part_idxs]
-            variance = np.array(self.friction_var_lookup)[part_idxs]
+            variances = np.array(self.friction_var_lookup)[part_idxs]
             
-            result[valid_mask, 3] = densities
-            result[valid_mask, 4] = frictions
-            result[valid_mask, 5] = variance
-            
-        # Handle outliers (optional: set to 0 or mean)
-        # Current logic leaves them as 0.0
+            result_physics[valid_mask, 3] = densities
+            result_physics[valid_mask, 4] = frictions
+            result_physics[valid_mask, 5] = variances
         
-        return result
+        return result_xyz, result_intensity, result_physics
 
 
 def _save_class_plot(points: np.ndarray, values: np.ndarray, title: str, out_path: Path) -> None:
@@ -312,30 +469,50 @@ def _save_class_plot(points: np.ndarray, values: np.ndarray, title: str, out_pat
 
 # ================= Main Execution =================
 
-def process_object(object_id: str, lidar_file: Path, output_dir: Path):
+def process_object(object_id: str, lidar_file: Path, output_dir: Path, num_points: int = 8192):
     mapper = GeometryPhysicsMapper(object_id)
     
-    labeled_data = mapper.process_lidar(lidar_file)
+    result_xyz, result_intensity, result_physics = mapper.process_lidar(lidar_file, target_num_points=num_points)
     
-    if labeled_data is not None:
-        out_path = output_dir / f"{object_id}_physical.npy"
-        np.save(out_path, labeled_data)
-        print(f"[OK] Saved {out_path} shape={labeled_data.shape}")
-        pts = labeled_data[:, :3]
-        dens = labeled_data[:, 3]
-        fric = labeled_data[:, 4]
-        var = labeled_data[:, 5]
-        _save_class_plot(pts, fric, "Friction classes", output_dir / f"{object_id}_friction.png")
-        _save_class_plot(pts, dens, "Density classes", output_dir / f"{object_id}_density.png")
+    if result_xyz is not None:
+        # Save 3 files (already resampled to exact num_points)
+        out_dir_obj = output_dir / object_id
+        out_dir_obj.mkdir(parents=True, exist_ok=True)
+        
+        # 1. Pure XYZ
+        xyz_path = out_dir_obj / f"{object_id}_points_xyz.npy"
+        np.save(xyz_path, result_xyz)
+        print(f"[OK] Saved {xyz_path} shape={result_xyz.shape}")
+        
+        # 2. XYZ + Intensity
+        intensity_path = out_dir_obj / f"{object_id}_points_intensity.npy"
+        np.save(intensity_path, result_intensity)
+        print(f"[OK] Saved {intensity_path} shape={result_intensity.shape}")
+        
+        # 3. XYZ + Physics properties
+        physics_path = out_dir_obj / f"{object_id}_points_physics.npy"
+        np.save(physics_path, result_physics)
+        print(f"[OK] Saved {physics_path} shape={result_physics.shape}")
+        
+        # Generate visualization plots
+        pts = result_xyz[:, :3]
+        fric = result_physics[:, 4]
+        dens = result_physics[:, 3]
+        _save_class_plot(pts, fric, "Friction distribution", out_dir_obj / f"{object_id}_friction.png")
+        _save_class_plot(pts, dens, "Density distribution", out_dir_obj / f"{object_id}_density.png")
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(
+        description="Process Lidar point clouds with voxel downsampling and physics properties"
+    )
     parser.add_argument("--ids", nargs="*", help="Specific IDs to process (defaults to auto-discovery in lidar_dir)")
     parser.add_argument("--lidar_dir", type=str, required=True, help="Root directory containing per-id folders with <id>.npy")
     parser.add_argument("--output_root", type=str, default=None, help="Optional output root (defaults to the per-id folder inside lidar_dir)")
+    parser.add_argument("--num_points", type=int, default=8192, help="Target number of points after downsampling and interpolation (default: 8192)")
     args = parser.parse_args()
 
     print("Starting processing...")
+    print(f"Target point count: {args.num_points}")
 
     lidar_dir = Path(args.lidar_dir)
 
@@ -358,14 +535,19 @@ def main():
         print("Looking for lidar file:", lidar_file)
 
         if lidar_file.exists():
-            out_dir = Path(args.output_root) / object_id if args.output_root else lidar_file.parent
-            out_path = out_dir / f"{object_id}_physical.npy"
-            if out_path.exists():
-                print(f"[Skip] Physical output already exists for {object_id}: {out_path}")
+            # Determine output directory
+            if args.output_root:
+                out_root = Path(args.output_root)
+            else:
+                # Default: same as lidar_dir
+                out_root = lidar_dir
+            
+            xyz_path = out_root / object_id / f"{object_id}_points_xyz.npy"
+            if xyz_path.exists():
+                print(f"[Skip] Output already exists for {object_id}: {xyz_path}")
                 continue
             print(f"Processing {object_id}...")
-            out_dir.mkdir(parents=True, exist_ok=True)
-            process_object(object_id, lidar_file, out_dir)
+            process_object(object_id, lidar_file, out_root, num_points=args.num_points)
         else:
             print(f"[Skip] Lidar file not found for {object_id}")
 

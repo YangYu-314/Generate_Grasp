@@ -86,6 +86,7 @@ def datagen_main(args):
     if args.device == "cpu":
         file_name_prefix = "cpu"
     for i, (object_path, scale) in enumerate(objects_and_scales.items()):
+        scale *= 1.0
         start_time = time.time()
         if not count_zero:
             break

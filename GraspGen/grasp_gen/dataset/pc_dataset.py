@@ -98,7 +98,7 @@ class LidarPickDatasetCfg:
     root: str | Path
     split_txt: str | Path  # train.txt / valid.txt
     input_mode: InputMode = "xyz"
-    num_points: int = 8096  # 只使用 *_filtered_8096.npy
+    num_points: int = 8192  # 只使用 *_filtered_8096.npy
     min_num_grasps_per_object: int = 64
     min_neg_grasps_per_object: int = 64
     seed: int = 0
@@ -172,11 +172,11 @@ class LidarPickDataset(Dataset):
     def _load_points(self, obj_dir: Path) -> np.ndarray:
         mode = self.cfg.input_mode
         if mode == "xyz":
-            arr = _safe_load_npy(obj_dir / f"{obj_dir.name}_filtered_8096.npy")
+            arr = _safe_load_npy(obj_dir / f"{obj_dir.name}_points_xyz.npy")
         elif mode == "intensity":
-            arr = _safe_load_npy(obj_dir / f"{obj_dir.name}_intensity_filtered_8096.npy")
+            arr = _safe_load_npy(obj_dir / f"{obj_dir.name}_points_intensity.npy")
         elif mode == "physical":
-            arr = _safe_load_npy(obj_dir / f"{obj_dir.name}_physical_filtered_8096.npy")
+            arr = _safe_load_npy(obj_dir / f"{obj_dir.name}_points_physics.npy")
         else:
             raise ValueError(f"Unknown input_mode: {mode}")
 

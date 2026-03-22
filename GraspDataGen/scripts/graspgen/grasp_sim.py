@@ -722,17 +722,20 @@ class GraspingSimulation:
             print_blue(f", with USD file: {file_path}")
             return file_path
         else:
-            # when we create the usd file, we need to have the scale on there not only to 
-            # tell when our own cached usd is valid, but also because kit's import obj feature
-            # will use the usd file when "converting" if it object_foo.usd already exists for object_foo.obj
             usd_file = os.path.splitext(file_path)[0] + f".usd"
-            if self.object_config.obj2usd_use_existing_usd and os.path.exists(usd_file):
+            # Keep simulation tied to the pre-authored USD companion asset.
+            # We intentionally disable runtime OBJ/STL -> USD conversion here so
+            # that grasp sampling always happens on the inspected OBJ mesh while
+            # simulation always uses the exported USD we prepared beforehand.
+            if os.path.exists(usd_file):
                 print_blue(f", and using existing USD file: {usd_file}")
                 return usd_file
-            
-            print_blue(f", and creating USD file: {usd_file}")
-            usd_file = self.create_usd(usd_file, file_path)
-            return usd_file
+
+            raise FileNotFoundError(
+                "Expected a pre-generated USD file for simulation but none was found. "
+                f"Sampling input: {file_path}, expected simulation asset: {usd_file}. "
+                "Please generate the USD first and keep OBJ for sampling only."
+            )
 
     def create_usd(self, usd_file, file_path):
         from graspgen_utils import get_simulation_app
@@ -924,7 +927,7 @@ class GraspingSimulation:
         num_grasps = len(self.grasps)
         batch_count = 0
         self.usd_path = self.get_usd_path(self.object_config.object_file)
-        
+
         # Calculate total batches for progress tracking
         total_batches = (num_grasps + self.config.max_num_envs - 1) // self.config.max_num_envs
         
@@ -935,9 +938,9 @@ class GraspingSimulation:
             self.run_grasp_sim(start_idx, num_envs, grasp_sim_buffer, batch_count, total_batches)
             start_idx += num_envs
             # Don't print newline - let the next batch or final message overwrite this line
-        
+            
         validation_time = time.time() - start_time
-        
+
         # Clear the batch line (detailed validation summary will be printed by caller)
         print(f"\r", end="", flush=True)
         return grasp_sim_buffer
@@ -1042,11 +1045,12 @@ class GraspingSimulation:
             times_to_print["run_start"] = time.time() - run_start_time
             while_start_time = time.time()
             count = 0
-            
+
             while simulation_app.is_running():
                 # use the first frame to get the body positions from the initial joint positions
                 if count == 0:
                     gripper_state = gripper.data.default_root_state.clone()
+                    
                     if not USE_ORIGIN_PLACEMENT:
                         gripper_state[:, :3] += scene.env_origins
                     gripper.write_root_pose_to_sim(gripper_state[:, :7])
@@ -1177,6 +1181,7 @@ class GraspingSimulation:
                     object_quat_rel = object.data.root_quat_w
                     gripper_pos_w = gripper.data.root_pos_w
                     gripper_quat_w = gripper.data.root_quat_w
+                    ### 
                     wp.launch(
                         kernel=compute_relative_pos_and_rot_kernel,
                         dim =num_envs,
@@ -1265,4 +1270,3 @@ if __name__ == "__main__":
     print(f"enable_ccd: {args_cli.enable_ccd}")
     
     main(args_cli)
-

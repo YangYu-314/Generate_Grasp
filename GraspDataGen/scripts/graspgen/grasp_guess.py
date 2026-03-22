@@ -57,6 +57,26 @@ default_max_guess_tries = 100
 
 default_save_collision_mesh_folder = ""
 
+
+def guess_debug_stats_enabled():
+    return os.environ.get("GRASP_GUESS_DEBUG_STATS", "0") == "1"
+
+
+def format_grasp_state_counts(values):
+    state_names = {
+        GraspState.VALID: "VALID",
+        GraspState.IN_COLLISION: "IN_COLLISION",
+        GraspState.SIM_FAILED: "SIM_FAILED",
+        GraspState.TOO_CLOSED: "TOO_CLOSED",
+    }
+    unique, counts = np.unique(values, return_counts=True)
+    if len(unique) == 0:
+        return "none"
+    parts = []
+    for state, count in zip(unique.tolist(), counts.tolist()):
+        parts.append(f"{state_names.get(state, str(state))}={count}")
+    return ", ".join(parts)
+
 def collect_grasp_guess_args(input_dict):
     desired_keys = [
         "default_seed",
@@ -388,22 +408,18 @@ class GuessObject:
         self.device = device
         self.config = object_config
         
-        # Handle USD files by converting to OBJ first
-        # Using local vars so we don't actually change the config, we just have the guess use the obj
-        # if a usd was input
         object_file = self.config.object_file
         object_scale = self.config.object_scale
-        if object_file.endswith((".usd", ".usda", ".usdc")):
-            #print_blue(f"Converting USD file to OBJ: {self.config.object_file}")
-            obj_path = convert_usd_to_obj_direct(
-                object_file, 
-                1.0 # object_scale
+        # Keep grasp sampling deterministic with respect to the authored mesh:
+        # this pipeline samples directly on OBJ/STL geometry and should not
+        # silently convert a USD back to OBJ at runtime, since that can create
+        # a different sampling mesh than the one we exported and inspected.
+        if object_file.endswith((".usd", ".usda", ".usdc", ".usdz")):
+            raise RuntimeError(
+                "GuessObject expects an OBJ/STL mesh for grasp sampling. "
+                f"Received USD input: {object_file}. "
+                "Please pass the exported OBJ mesh and reserve USD for simulation."
             )
-            if obj_path is None:
-                raise RuntimeError(f"Failed to convert USD file to OBJ: {object_file}")
-            
-            # Update the config to use the OBJ file
-            object_file = obj_path
         
         self.points, self.indices = self.load_obj_or_stl(object_file, object_scale)
         self.points = wp.array(self.points, dtype=wp.vec3, device=self.device)
@@ -839,6 +855,12 @@ class GraspGuessGenerator:
             # Reset consecutive tries counter if we found any grasps
             if num_successes_added > 0 or num_fails_added > 0:
                 tries = 0
+            elif guess_debug_stats_enabled() and grasp_guess_data.is_invalid is not None:
+                invalid_np = grasp_guess_data.is_invalid.numpy()
+                print_blue(
+                    f"\n[debug][generate_grasps] try={total_tries} added=0/0 "
+                    f"states=({format_grasp_state_counts(invalid_np)})"
+                )
                 
             success_percent = (float(num_successes-grasps_left[0])/float(num_successes))*100.0
             print_purple(f"\r  🔄 Try {total_tries}: +{num_successes_added} success, +{num_fails_added} fail ({success_percent:.1f}% complete)", end="", flush=True)
@@ -950,6 +972,7 @@ class GraspGuessGenerator:
             print(f"Failed to save cache: {e}")
 
     def generate_grasps_acronym_sampler(self, object):
+        debug_stats = guess_debug_stats_enabled()
         if not self.gripper.transform_body_frame == self.gripper.finger_indices[0]:
             self.gripper.set_transform_body_frame(self.gripper.finger_indices[0])
         
@@ -970,6 +993,13 @@ class GraspGuessGenerator:
 
         # get random object samples and normals from the object
         self.get_random_mesh_samples(object, work_points, work_normals)
+        if debug_stats:
+            open_widths_np = self.gripper.open_widths.numpy()
+            print_blue(
+                f"[debug][acronym] object={os.path.basename(object.config.object_file)} "
+                f"samples={self.num_true_random_grasps}, orientations={self.config.num_orientations}, "
+                f"candidate_transforms={self.num_grasps}, open_width_range=[{float(np.min(open_widths_np)):.6f}, {float(np.max(open_widths_np)):.6f}]"
+            )
 
         # The biggest difference between the ACRONYM sampler and the finger pad placement sampler is when it checks for
         # collisions, and how it finds the center of the closing axis.
@@ -982,6 +1012,27 @@ class GraspGuessGenerator:
                   inputs=[object.mesh.id, work_points, work_normals],
                   outputs=[work_lengths],
                   device=self.config.device)
+        if debug_stats:
+            lengths_np = work_lengths.numpy()
+            finite_mask = np.isfinite(lengths_np)
+            positive_mask = finite_mask & (lengths_np > 0.0)
+            open_widths_np = self.gripper.open_widths.numpy()
+            max_open_width = float(np.max(open_widths_np))
+            fit_mask = positive_mask & (lengths_np <= max_open_width)
+            if np.any(positive_mask):
+                positive_lengths = lengths_np[positive_mask]
+                print_blue(
+                    f"[debug][acronym] collision-axis lengths: "
+                    f"finite={int(np.count_nonzero(finite_mask))}/{len(lengths_np)}, "
+                    f"positive={int(np.count_nonzero(positive_mask))}, "
+                    f"fit_open_width={int(np.count_nonzero(fit_mask))}, "
+                    f"min/median/max={float(np.min(positive_lengths)):.6f}/{float(np.median(positive_lengths)):.6f}/{float(np.max(positive_lengths)):.6f}"
+                )
+            else:
+                print_blue(
+                    f"[debug][acronym] collision-axis lengths: finite={int(np.count_nonzero(finite_mask))}/{len(lengths_np)}, "
+                    "positive=0, fit_open_width=0"
+                )
         wp.launch(kernel=compute_acronym_transforms_from_random_samples,
                   dim=self.num_true_random_grasps,
                   inputs=[work_points, work_normals, self.gen_seed(), self.config.percent_random_guess_angle,
@@ -989,6 +1040,11 @@ class GraspGuessGenerator:
                           self.gripper.open_axis, True],
                   outputs=[work_transforms, work_offsets],
                   device=self.config.device)
+        if debug_stats:
+            offsets_np = work_offsets.numpy()
+            unique_offsets, offset_counts = np.unique(offsets_np, return_counts=True)
+            offset_hist = ", ".join(f"{int(o)}:{int(c)}" for o, c in zip(unique_offsets.tolist(), offset_counts.tolist()))
+            print_blue(f"[debug][acronym] opening offsets before orientation: {offset_hist}")
         wp.launch(kernel=invert_and_orient_grasps,
                   dim=(self.num_true_random_grasps, self.config.num_orientations),
                   inputs=[work_transforms, self.num_true_random_grasps, self.config.num_orientations, self.gripper.open_axis, self.gen_seed()],
@@ -1012,6 +1068,17 @@ class GraspGuessGenerator:
         is_invalid.fill_(GraspState.VALID)
         bodies_to_collision_check = [i for i in range(len(self.gripper.body_meshes))]
         self.check_gripper_body_collisions(object, bodies_to_collision_check, work_transforms, work_offsets, is_invalid, self.num_grasps)
+        if debug_stats:
+            final_offsets_np = work_offsets.numpy()
+            unique_offsets, offset_counts = np.unique(final_offsets_np, return_counts=True)
+            offset_hist = ", ".join(f"{int(o)}:{int(c)}" for o, c in zip(unique_offsets.tolist(), offset_counts.tolist()))
+            invalid_np = is_invalid.numpy()
+            valid_count = int(np.count_nonzero(invalid_np == GraspState.VALID))
+            print_blue(f"[debug][acronym] opening offsets after orientation/collision: {offset_hist}")
+            print_blue(
+                f"[debug][acronym] final validity: valid={valid_count}/{len(invalid_np)}, "
+                f"states=({format_grasp_state_counts(invalid_np)})"
+            )
 
         return GraspGuessData(self.gripper, object, self.num_grasps, orig_work_offsets, work_offsets, root_transforms, is_invalid, None)
     

@@ -1,0 +1,86 @@
+{
+  "plastic": {
+    "friction": 0.35,
+    "sigma": 0.10,
+    "density": 1050.0,
+    "density_sigma": 120.0
+  },
+  "steel": {
+    "friction": 0.60,
+    "sigma": 0.08,
+    "density": 7850.0,
+    "density_sigma": 350.0
+  },
+  "ceramic_glass": {
+    "friction": 0.40,
+    "sigma": 0.10,
+    "density": 2400.0,
+    "density_sigma": 180.0
+  },
+  "clear_glass": {
+    "friction": 0.30,
+    "sigma": 0.07,
+    "density": 2500.0,
+    "density_sigma": 150.0
+  },
+  "aluminum": {
+    "friction": 0.55,
+    "sigma": 0.10,
+    "density": 2700.0,
+    "density_sigma": 180.0
+  },
+  "wood": {
+    "friction": 0.55,
+    "sigma": 0.12,
+    "density": 700.0,
+    "density_sigma": 180.0
+  },
+  "rubber": {
+    "friction": 0.95,
+    "sigma": 0.12,
+    "density": 1200.0,
+    "density_sigma": 120.0
+  },
+  "dirt": {
+    "friction": 0.75,
+    "sigma": 0.12,
+    "density": 1600.0,
+    "density_sigma": 220.0
+  },
+  "leaf_grass": {
+    "friction": 0.55,
+    "sigma": 0.15,
+    "density": 250.0,
+    "density_sigma": 100.0
+  },
+  "leather": {
+    "friction": 0.70,
+    "sigma": 0.10,
+    "density": 860.0,
+    "density_sigma": 120.0
+  },
+  "fabric": {
+    "friction": 0.65,
+    "sigma": 0.10,
+    "density": 300.0,
+    "density_sigma": 120.0
+  },
+  "water": {
+    "friction": 0.12,
+    "sigma": 0.05,
+    "density": 1000.0,
+    "density_sigma": 0.0
+  },
+  "stone": {
+    "friction": 0.70,
+    "sigma": 0.10,
+    "density": 2600.0,
+    "density_sigma": 200.0
+  },
+  "brass": {
+    "friction": 0.50,
+    "sigma": 0.08,
+    "density": 8500.0,
+    "density_sigma": 300.0
+  }
+}

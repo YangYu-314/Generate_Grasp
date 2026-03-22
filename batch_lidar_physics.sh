@@ -1,11 +1,11 @@
 #!/bin/bash
-#SBATCH --job-name=lidar_phys
-#SBATCH --output=logs/%x_%A_%a.out
-#SBATCH --error=logs/%x_%A_%a.err
-#SBATCH --array=0-59
-#SBATCH --time=01:00:00
-#SBATCH --cpus-per-task=4
-#SBATCH --mem-per-cpu=8G
+#SBATCH --job-name=lidar_phys_fib
+#SBATCH --output=log/%x_%A_%a.out
+#SBATCH --error=log/%x_%A_%a.err
+#SBATCH --array=0-79
+#SBATCH --time=02:00:00
+#SBATCH --cpus-per-task=8
+#SBATCH --mem-per-cpu=6G
 
 set -euo pipefail
 
@@ -16,14 +16,15 @@ export MKL_NUM_THREADS=1
 export OPENBLAS_NUM_THREADS=1
 export NUMEXPR_NUM_THREADS=1
 
-# ---------- PATH ----------``
-LIDAR_DIR="/cluster/scratch/yangyu1/lidar_output"
+# ---------- PATH ----------
+LIDAR_DIR="/cluster/scratch/yangyu1/lidar_output_fibonacci"
+OUTPUT_ROOT="${LIDAR_DIR}"
 PY_SCRIPT="/cluster/home/yangyu1/Isaac/Generate_Grasp/read_property.py"
 
 # ---------- ENV ----------
 source ~/trimesh/bin/activate
 
-# ---------- 分块：0-3040 均分给 60 个 task ----------
+# ---------- 分块：0-3040 均分给 80 个 task ----------
 TOTAL_START=0
 TOTAL_END=3040
 TOTAL_ITEMS=$((TOTAL_END - TOTAL_START + 1))
@@ -46,4 +47,5 @@ ID_LIST=$(seq -s ' ' ${MY_START} ${MY_END})
 
 python3 "${PY_SCRIPT}" \
   --lidar_dir "${LIDAR_DIR}" \
+  --output_root "${OUTPUT_ROOT}" \
   --ids ${ID_LIST}

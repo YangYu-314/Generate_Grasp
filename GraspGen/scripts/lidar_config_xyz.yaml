@@ -1,7 +1,7 @@
 data:
     # PATH
-    root_dir: '/cluster/scratch/yangyu1/gen_dataset_cleaned/'
-    split_txt: '/cluster/scratch/yangyu1/gen_dataset_cleaned/train_ids.txt'
+    root_dir: '/cluster/scratch/yangyu1/dataset_merged_full/'
+    split_txt: '/cluster/scratch/yangyu1/dataset_merged_full/train_ids.txt'
     cache_dir: '/tmp/graspgen_train_cache/'
 
     # Dataset
@@ -39,8 +39,8 @@ data:
     load_patch: False
     patch_width: 256
     prob_point_cloud : -1
-    object_root_dir : '/cluster/scratch/yangyu1/gen_dataset_cleaned/'
-    grasp_root_dir : '/cluster/scratch/yangyu1/gen_dataset_cleaned/'
+    object_root_dir : '/cluster/scratch/yangyu1/dataset_merged_full/'
+    grasp_root_dir : '/cluster/scratch/yangyu1/dataset_merged_full/'
     dataset_name : 'acronym'
     dataset_version : 'v2'
     gripper_name: 'franka_panda'
@@ -192,12 +192,12 @@ train:
     batch_size: 8
     num_workers: 8
     num_epochs: 160
-    print_freq: 25
+    print_freq: 50
     plot_freq: 50
-    save_freq: 10
-    eval_freq: 5
+    save_freq: 100
+    eval_freq: 50
     checkpoint: null
-    log_dir: '/cluster/scratch/yangyu1/tmp/'
+    log_dir: ''
     num_scenes: null
     debug: False
     debug_ddp: False

@@ -1,0 +1,5 @@
+width: 0.151431
+depth: 0.166767
+transform_offset_from_asset_to_graspgen_convention: [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]]  # [[xyz], [xyzw]]
+symmetric_antipodal: True
+

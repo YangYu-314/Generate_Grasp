@@ -41,7 +41,7 @@ simulation_app.set_setting("/persistent/isaac/asset_root/nvidia", LOCAL_ASSET_RO
 # Import Isaac Sim modules after initialization
 import omni  # noqa: E402
 import omni.kit.commands  # noqa: E402
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade  # noqa: E402
+from pxr import Gf, PhysxSchema, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade  # noqa: E402
 
 from Generator.utils.sensors import SensorBuilder  # noqa: E402
 
@@ -127,6 +127,83 @@ def setup_stage(stage, usd_path: Path) -> str:
     init_stage(stage)
     obj_path = reference_usd(stage, usd_path)
     return obj_path
+
+
+def reset_stage(stage) -> None:
+    """Legacy stage reset matching the earlier LiDAR-only pipeline."""
+    world = stage.GetPrimAtPath("/World")
+    if world.IsValid():
+        for child in list(world.GetChildren()):
+            stage.RemovePrim(child.GetPath())
+    else:
+        stage.DefinePrim("/World", "Xform")
+
+    looks = stage.GetPrimAtPath("/Looks")
+    if looks.IsValid():
+        for child in list(looks.GetChildren()):
+            stage.RemovePrim(child.GetPath())
+    else:
+        stage.DefinePrim("/Looks", "Scope")
+
+    stage.SetDefaultPrim(stage.GetPrimAtPath("/World"))
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+
+
+def disable_gravity(stage) -> None:
+    """Legacy gravity settings used by the earlier LiDAR-only pipeline."""
+    phys_scene = UsdPhysics.Scene.Get(stage, "/World/physicsScene")
+    if not phys_scene:
+        phys_scene = UsdPhysics.Scene.Define(stage, "/World/physicsScene")
+    phys_scene.CreateGravityDirectionAttr().Set((0.0, 0.0, 0.0))
+    phys_scene.CreateGravityMagnitudeAttr().Set(0.0)
+    PhysxSchema.PhysxSceneAPI.Apply(phys_scene.GetPrim())
+
+    obj_prim = stage.GetPrimAtPath("/World/Assets/object")
+    if obj_prim and obj_prim.IsValid():
+        attr = obj_prim.GetAttribute("physx:disableGravity")
+        if not attr:
+            attr = obj_prim.CreateAttribute("physx:disableGravity", Sdf.ValueTypeNames.Bool)
+        attr.Set(True)
+
+
+def setup_stage_legacy(stage, usd_path: Path) -> str:
+    """Legacy LiDAR-only stage setup, kept close to the earlier successful path."""
+    reset_stage(stage)
+    obj_path = reference_usd(stage, usd_path)
+    disable_gravity(stage)
+    return obj_path
+
+
+def print_object_bbox(stage, object_path: str) -> None:
+    """Print world-space bounding box diagnostics for the referenced object."""
+    object_prim = stage.GetPrimAtPath(object_path)
+    if not object_prim.IsValid():
+        print(f"[BBox] Object prim not found: {object_path}", flush=True)
+        return
+
+    bbox_cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), [UsdGeom.Tokens.default_])
+    world_bound = bbox_cache.ComputeWorldBound(object_prim)
+    aligned_box = world_bound.ComputeAlignedBox()
+    min_pt = aligned_box.GetMin()
+    max_pt = aligned_box.GetMax()
+    size = max_pt - min_pt
+    center = 0.5 * (min_pt + max_pt)
+    diagonal = float(np.linalg.norm(np.array([size[0], size[1], size[2]], dtype=np.float32)))
+
+    print(
+        "[BBox] "
+        f"min=({float(min_pt[0]):.6f}, {float(min_pt[1]):.6f}, {float(min_pt[2]):.6f}) "
+        f"max=({float(max_pt[0]):.6f}, {float(max_pt[1]):.6f}, {float(max_pt[2]):.6f})",
+        flush=True,
+    )
+    print(
+        "[BBox] "
+        f"size=({float(size[0]):.6f}, {float(size[1]):.6f}, {float(size[2]):.6f}) "
+        f"center=({float(center[0]):.6f}, {float(center[1]):.6f}, {float(center[2]):.6f}) "
+        f"diag={diagonal:.6f}",
+        flush=True,
+    )
 
 
 def _safe_attr_value(prim, attr_name: str):
@@ -275,6 +352,40 @@ def collect_lidar_points(
     all_points = np.concatenate(points_list, axis=0).astype(np.float32)
     all_intensities = np.concatenate(intensities_list, axis=0).astype(np.float32)
     
+    return all_points, all_intensities
+
+
+def collect_lidar_points_legacy(
+    stage,
+    sensor_builder: SensorBuilder,
+    frames: int,
+    warmup: int,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Legacy LiDAR collection flow matching the earlier LiDAR-only implementation."""
+    timeline = omni.timeline.get_timeline_interface()
+    timeline.play()
+    for _ in range(warmup):
+        simulation_app.update()
+
+    points_list, intensities_list = [], []
+    for i in range(frames):
+        simulation_app.update()
+        pts, inten = sensor_builder.get_lidar_outputs(stage, return_metadata=False)
+        print(f"  [Legacy] Frame {i + 1}/{frames}: {len(pts)} points collected", flush=True)
+        if len(pts) > 0:
+            points_list.append(pts)
+            intensities_list.append(inten)
+
+    timeline.stop()
+
+    if not points_list:
+        return (
+            np.zeros((0, 3), dtype=np.float32),
+            np.zeros((0,), dtype=np.float32),
+        )
+
+    all_points = np.concatenate(points_list, axis=0).astype(np.float32)
+    all_intensities = np.concatenate(intensities_list, axis=0).astype(np.float32)
     return all_points, all_intensities
 
 
@@ -500,7 +611,11 @@ def process_usd_file(
         # 1. Initialize stage and USD
         ctx = omni.usd.get_context()
         stage = ctx.get_stage()
-        object_path = setup_stage(stage, usd_path)
+        if config.get("legacy_lidar_mode", False):
+            object_path = setup_stage_legacy(stage, usd_path)
+        else:
+            object_path = setup_stage(stage, usd_path)
+        print_object_bbox(stage, object_path)
 
         # Prepare output directory early so we can optionally export the stage
         # before any sensor collection happens.
@@ -535,12 +650,9 @@ def process_usd_file(
             print(f"[Success] {usd_path.stem} (material diagnostics only)")
             return True
         
-        timeline = omni.timeline.get_timeline_interface()
-        timeline.play()
-        try:
-            # 3. Collect LiDAR points (optional)
+        if config.get("legacy_lidar_mode", False):
             if config["num_lidars"] > 0:
-                points, intensities = collect_lidar_points(
+                points, intensities = collect_lidar_points_legacy(
                     stage,
                     sensor_builder,
                     frames=config["frames"],
@@ -550,37 +662,61 @@ def process_usd_file(
                 if len(points) == 0:
                     raise RuntimeError(f"No LiDAR returns for {usd_path}")
 
-                print(f"  Collected {len(points)} total points")
-
-                # 4. Save LiDAR data (points + intensity as single [N,4] array)
+                print(f"  [Legacy] Collected {len(points)} total points", flush=True)
                 save_lidar_npy(points, intensities, output_dir / f"{usd_path.stem}.npy")
-
-                # 5. Visualize (optional)
                 if config.get("visualize", False):
                     visualize_lidar(points, intensities, output_dir / f"{usd_path.stem}_viz.png")
             else:
-                print("  Skipping LiDAR collection (num_lidars=0)", flush=True)
-                for _ in range(config["warmup"]):
-                    simulation_app.update()
-
-            # 6. Capture RGBD bundle (optional)
+                print("  [Legacy] Skipping LiDAR collection (num_lidars=0)", flush=True)
             if config["num_cameras"] > 0:
-                for _ in range(config["camera_warmup"]):
-                    simulation_app.update()
-                rgbd_outputs = sensor_builder.get_camera_rgbd_outputs()
-                pointclouds = sensor_builder.get_camera_pointclouds(
-                    rgbd_outputs,
-                    max_depth=config["camera_max_depth"],
-                )
-                save_camera_bundle(
-                    rgbd_outputs,
-                    pointclouds,
-                    sensor_builder.get_camera_metadata(),
-                    output_dir,
-                    depth_vis_max=config["camera_max_depth"],
-                )
-        finally:
-            timeline.stop()
+                print("  [Legacy] Cameras requested, but legacy mode is intended for LiDAR-only debugging.", flush=True)
+        else:
+            timeline = omni.timeline.get_timeline_interface()
+            timeline.play()
+            try:
+                # 3. Collect LiDAR points (optional)
+                if config["num_lidars"] > 0:
+                    points, intensities = collect_lidar_points(
+                        stage,
+                        sensor_builder,
+                        frames=config["frames"],
+                        warmup=config["warmup"],
+                    )
+
+                    if len(points) == 0:
+                        raise RuntimeError(f"No LiDAR returns for {usd_path}")
+
+                    print(f"  Collected {len(points)} total points")
+
+                    # 4. Save LiDAR data (points + intensity as single [N,4] array)
+                    save_lidar_npy(points, intensities, output_dir / f"{usd_path.stem}.npy")
+
+                    # 5. Visualize (optional)
+                    if config.get("visualize", False):
+                        visualize_lidar(points, intensities, output_dir / f"{usd_path.stem}_viz.png")
+                else:
+                    print("  Skipping LiDAR collection (num_lidars=0)", flush=True)
+                    for _ in range(config["warmup"]):
+                        simulation_app.update()
+
+                # 6. Capture RGBD bundle (optional)
+                if config["num_cameras"] > 0:
+                    for _ in range(config["camera_warmup"]):
+                        simulation_app.update()
+                    rgbd_outputs = sensor_builder.get_camera_rgbd_outputs()
+                    pointclouds = sensor_builder.get_camera_pointclouds(
+                        rgbd_outputs,
+                        max_depth=config["camera_max_depth"],
+                    )
+                    save_camera_bundle(
+                        rgbd_outputs,
+                        pointclouds,
+                        sensor_builder.get_camera_metadata(),
+                        output_dir,
+                        depth_vis_max=config["camera_max_depth"],
+                    )
+            finally:
+                timeline.stop()
 
         print(f"[Success] {usd_path.stem}")
         return True
@@ -661,6 +797,10 @@ def parse_args():
         "--diagnose-materials", action="store_true",
         help="Only inspect runtime material bindings/shaders and exit without sensor collection."
     )
+    parser.add_argument(
+        "--legacy-lidar-mode", action="store_true",
+        help="Use the earlier LiDAR-only runtime path for debugging regressions."
+    )
     
     return parser.parse_args()
 
@@ -683,6 +823,7 @@ def main():
         "visualize": args.visualize,
         "save_debug_stage": args.save_debug_stage,
         "diagnose_materials": args.diagnose_materials,
+        "legacy_lidar_mode": args.legacy_lidar_mode,
     }
     
     # Gather tasks
