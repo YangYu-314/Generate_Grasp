@@ -87,54 +87,152 @@ class SensorBuilder:
 
 
 
+    # ========== BACKUP: Old random position generation method ==========
+    # def generate_random_position(self, num_sensors, distance_lidar=3.0, distance_camera=2.5, is_lidar=True, include_bottom=False):
+    #     """Generate random positions and orientations for sensors around the origin.
+    #
+    #     Note:
+    #         Default orientation for LiDARs is + X, while for cameras it is - Z.
+    #
+    #     Args:
+    #         num_sensors (int): Number of sensors to generate positions for.
+    #         distance (float): Distance from the origin to place the sensors.
+    #         is_lidar (bool): Whether the sensors are LiDARs or cameras (affects orientation).
+    #         
+    #     Returns:
+    #         sensor_configs (dict[tuple, tuple]): A list of tuples containing position and orientation (Quat) for each sensor.
+    #     """
+    #
+    #     sensor_configs = dict()
+    #     if is_lidar:
+    #         sensor_configs["top"] = ((0, 0, distance_lidar), quat_from_euler(0, 90, 0))
+    #         if include_bottom:
+    #             sensor_configs["bottom"] = ((0, 0, -distance_lidar), quat_from_euler(0, -90, 0))
+    #     else:
+    #         sensor_configs["top"] = ((0, 0, distance_camera), rot_utils.euler_angles_to_quats(np.array([0, 90, 0]), degrees=True))
+    #
+    #     remaining = max(num_sensors - len(sensor_configs), 0)
+    #     yaw_angles = np.linspace(0, 360, remaining, endpoint=False) if remaining > 0 else []
+    #
+    #     # Determine the pitch angles randomly within specified ranges
+    #     pitch_angles = np.random.uniform(30, 60, remaining) if remaining > 0 else []
+    #
+    #     # Roll angles are fixed at 0 for all sensors Temporarily
+    #     roll_angles = np.zeros(remaining)
+    #
+    #     for yaw, pitch, roll in zip(yaw_angles, pitch_angles, roll_angles):
+    #         if is_lidar:
+    #             distance = distance_lidar
+    #             orientation = quat_from_euler(yaw, pitch, roll)
+    #
+    #         else:
+    #             distance = distance_camera
+    #             orientation = rot_utils.euler_angles_to_quats(np.array([roll, pitch, yaw+180]), degrees=True)
+    #         x = distance * np.cos(np.radians(yaw)) * np.cos(np.radians(pitch))
+    #         y = distance * np.sin(np.radians(yaw)) * np.cos(np.radians(pitch))
+    #         z = distance * np.sin(np.radians(pitch))
+    #         position = (x, y, z)
+    #
+    #         sensor_configs[f"sensor_{len(sensor_configs)}"] = (position, orientation)
+    #     return sensor_configs
+    # ===================================================================
+
+    def _fibonacci_sphere_sampling(self, num_points, distance):
+        """Generate uniformly distributed points on a sphere using Fibonacci sphere algorithm.
+        
+        Args:
+            num_points (int): Number of points to generate on the sphere.
+            distance (float): Radius of the sphere.
+            
+        Returns:
+            positions (list): List of (x, y, z) positions on the sphere.
+            normals (list): List of (nx, ny, nz) normal vectors pointing outward from center.
+        """
+        golden_angle = np.pi * (3.0 - np.sqrt(5.0))  # ≈ 2.39996...
+        
+        positions = []
+        normals = []
+        
+        for i in range(num_points):
+            # Generate latitude uniformly
+            y = 1.0 - (2.0 * i) / (num_points - 1) if num_points > 1 else 0.0
+            radius_at_y = np.sqrt(1.0 - y * y)
+            
+            # Generate longitude using golden angle
+            theta = golden_angle * i
+            
+            # Convert to Cartesian coordinates and scale by distance
+            x = np.cos(theta) * radius_at_y * distance
+            z = np.sin(theta) * radius_at_y * distance
+            y = y * distance
+            
+            position = (x, y, z)
+            # Normal vector points outward (same as position direction)
+            normal = (x / distance, y / distance, z / distance)
+            
+            positions.append(position)
+            normals.append(normal)
+        
+        return positions, normals
+
+    def _position_to_orientation(self, position, is_lidar=True):
+        """Convert a position on the sphere to a sensor orientation pointing inward to the center.
+        
+        Args:
+            position (tuple): (x, y, z) position of the sensor.
+            is_lidar (bool): Whether to return orientation for LiDAR or camera.
+            
+        Returns:
+            quat: Quaternion orientation.
+        """
+        # Direction pointing toward the center (opposite of position)
+        pos_array = np.array(position)
+        forward = -pos_array / (np.linalg.norm(pos_array) + 1e-6)  # Normalize
+        
+        # Compute pitch and yaw from forward direction
+        # yaw: rotation around z-axis
+        # pitch: rotation around y-axis (elevation angle)
+        yaw = np.degrees(np.arctan2(forward[1], forward[0]))
+        pitch = np.degrees(np.arcsin(-forward[2]))  # Negative because z points up
+        roll = 0
+        
+        if is_lidar:
+            orientation = quat_from_euler(yaw, pitch, roll)
+        else:
+            orientation = rot_utils.euler_angles_to_quats(np.array([roll, pitch, yaw]), degrees=True)
+        
+        return orientation
+
     def generate_random_position(self, num_sensors, distance_lidar=3.0, distance_camera=2.5, is_lidar=True, include_bottom=False):
-        """Generate random positions and orientations for sensors around the origin.
+        """Generate uniformly distributed positions and orientations for sensors around the origin using Fibonacci sphere sampling.
 
         Note:
-            Default orientation for LiDARs is + X, while for cameras it is - Z.
+            Sensors are placed uniformly on a sphere and oriented to point toward the center.
 
         Args:
             num_sensors (int): Number of sensors to generate positions for.
-            distance (float): Distance from the origin to place the sensors.
+            distance_lidar (float): Distance from the origin to place LiDAR sensors.
+            distance_camera (float): Distance from the origin to place camera sensors.
             is_lidar (bool): Whether the sensors are LiDARs or cameras (affects orientation).
+            include_bottom (bool): Whether to include a bottom sensor (only for LiDAR). Currently unused in Fibonacci method.
             
         Returns:
-            sensor_configs (dict[tuple, tuple]): A list of tuples containing position and orientation (Quat) for each sensor.
+            sensor_configs (dict[tuple, tuple]): A dictionary of tuples containing position and orientation (Quat) for each sensor.
         """
-
+        
         sensor_configs = dict()
-        if is_lidar:
-            sensor_configs["top"] = ((0, 0, distance_lidar), quat_from_euler(0, 90, 0))
-            if include_bottom:
-                sensor_configs["bottom"] = ((0, 0, -distance_lidar), quat_from_euler(0, -90, 0))
-        else:
-            sensor_configs["top"] = ((0, 0, distance_camera), rot_utils.euler_angles_to_quats(np.array([0, 90, 0]), degrees=True))
+        
+        # Determine the distance based on sensor type
+        distance = distance_lidar if is_lidar else distance_camera
+        
+        # Generate Fibonacci sphere sampling points
+        positions, normals = self._fibonacci_sphere_sampling(num_sensors, distance)
+        
+        for i, (position, normal) in enumerate(zip(positions, normals)):
+            orientation = self._position_to_orientation(position, is_lidar=is_lidar)
+            sensor_configs[f"sensor_{i}"] = (position, orientation)
 
-        remaining = max(num_sensors - len(sensor_configs), 0)
-        yaw_angles = np.linspace(0, 360, remaining, endpoint=False) if remaining > 0 else []
-
-        # Determine the pitch angles randomly within specified ranges
-        pitch_angles = np.random.uniform(30, 60, remaining) if remaining > 0 else []
-
-        # Roll angles are fixed at 0 for all sensors Temporarily
-        roll_angles = np.zeros(remaining)
-
-        for yaw, pitch, roll in zip(yaw_angles, pitch_angles, roll_angles):
-            if is_lidar:
-                distance = distance_lidar
-                orientation = quat_from_euler(yaw, pitch, roll)
-
-            else:
-                distance = distance_camera
-                orientation = rot_utils.euler_angles_to_quats(np.array([roll, pitch, yaw+180]), degrees=True)
-            x = distance * np.cos(np.radians(yaw)) * np.cos(np.radians(pitch))
-            y = distance * np.sin(np.radians(yaw)) * np.cos(np.radians(pitch))
-            z = distance * np.sin(np.radians(pitch))
-            position = (x, y, z)
-
-            sensor_configs[f"sensor_{len(sensor_configs)}"] = (position, orientation)
         return sensor_configs
-
 
     def create_lidars(self, configs, stage, parent_path="/World/sensors"):
         """Create LiDAR sensors in the simulation environment based on provided configurations.
@@ -157,8 +255,7 @@ class SensorBuilder:
                 "IsaacSensorCreateRtxLidar",
                 path=path,
                 parent=None,
-                config="OS0",
-                variant="OS0_REV7_128ch10hz2048res",
+                config="OS0_REV7_128ch10hz2048res",
                 translation=pos,
                 orientation=quat,
                 visualize=False,

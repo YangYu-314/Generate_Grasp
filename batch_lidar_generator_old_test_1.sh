@@ -1,36 +1,60 @@
 #!/bin/bash
+#SBATCH --job-name=gen_lidar_old_test_1
+#SBATCH --output=log/%x_%j.out
+#SBATCH --error=log/%x_%j.err
+#SBATCH --time=01:00:00
+#SBATCH --ntasks=1
+#SBATCH --gpus=rtx_4090:1
+#SBATCH --cpus-per-task=4
+#SBATCH --mem-per-cpu=8G
+#SBATCH --tmp=20G
+
 set -euo pipefail
 
+# ================= Config =================
 SIF_IMAGE="/cluster/scratch/yangyu1/isaaclab_1.0.sif"
 
 HOST_CODE_DIR="/cluster/home/yangyu1/Isaac/Generate_Grasp"
-HOST_CONVERTED_DIR="/cluster/scratch/yangyu1/dataset_obj/converted"
+HOST_DATA_DIR="/cluster/scratch/yangyu1/dataset_obj/rotate"
 HOST_ASSETS_DIR="/cluster/scratch/yangyu1/isaacsim_assets"
-HOST_OUTPUT_DIR="${HOST_CODE_DIR}/test_git_legacy"
+HOST_OUTPUT_DIR="${HOST_CODE_DIR}/test_true_old_pair_batch"
 
 TEST_ID="1"
-HOST_CACHE_DIR="/cluster/scratch/yangyu1/.cache_test_lidar_git_legacy_${TEST_ID}"
+HOST_USD_FILE="${HOST_DATA_DIR}/usd/${TEST_ID}.usd"
+
+HOST_CACHE_DIR="/cluster/scratch/yangyu1/.cache_batch_lidar_old_test_1/${SLURM_JOB_ID}"
 HOST_KIT_CACHE_DIR="${HOST_CACHE_DIR}/kit-cache"
 
 CONTAINER_CODE="/code"
+CONTAINER_DATA="/data"
 CONTAINER_CACHE="/isaac_cache"
 CONTAINER_ASSETS="/isaacsim_assets"
 CONTAINER_OUTPUT="/output"
-CONTAINER_CONVERTED="/converted"
 
-SCRIPT_IN_CONTAINER="${CONTAINER_CODE}/Generator/usd_dataset_git_legacy.py"
+SCRIPT_IN_CONTAINER="${CONTAINER_CODE}/Generator/usd_dataset_old.py"
+USD_IN_CONTAINER="${CONTAINER_DATA}/usd/${TEST_ID}.usd"
 ASSETS_ROOT_PATH="${CONTAINER_ASSETS}/Assets/Isaac/5.1"
-HOST_USD_FILE="${HOST_CONVERTED_DIR}/usd/${TEST_ID}.usd"
-USD_IN_CONTAINER="${CONTAINER_CONVERTED}/${TEST_ID}.usd"
+
 OBJECT_OUTPUT_DIR="${HOST_OUTPUT_DIR}/${TEST_ID}"
 
-mkdir -p "${HOST_CACHE_DIR}" "${HOST_KIT_CACHE_DIR}" "${HOST_OUTPUT_DIR}"
+echo "[Job] $(date) starting old+old LiDAR test for ${TEST_ID}"
+echo "[Job] Running on host: $(hostname)"
+echo "[Job] Using script: ${SCRIPT_IN_CONTAINER}"
+echo "[Job] Using USD: ${HOST_USD_FILE}"
+echo "[Job] Output dir: ${OBJECT_OUTPUT_DIR}"
+
+# ================= PREPARE DIRECTORIES =================
+mkdir -p "${HOST_CACHE_DIR}"
+mkdir -p "${HOST_KIT_CACHE_DIR}"
+mkdir -p "${HOST_OUTPUT_DIR}"
+mkdir -p log
 
 if [ ! -f "${HOST_USD_FILE}" ]; then
     echo "[ERROR] USD not found: ${HOST_USD_FILE}"
     exit 1
 fi
 
+# ================= ENV VARIABLES =================
 export OMNI_FORCE_HEADLESS="1"
 export OMNI_CODE_RUNNER_NO_GUI="1"
 export DISPLAY=""
@@ -41,33 +65,22 @@ export OMNI_SERVER_DATA_DIR="${CONTAINER_CACHE}/server"
 export EXP_PATH="${CONTAINER_CACHE}"
 export OMNI_ASSETS_ROOT="${CONTAINER_CODE}/assets_root"
 
-
-echo "[Info] Using legacy git script: ${SCRIPT_IN_CONTAINER}"
-echo "[Info] Using USD file: ${HOST_USD_FILE}"
-echo "[Info] LiDAR count: 12"
-echo "[Info] LiDAR distance: 0.6"
-
+# ================= RUN =================
 apptainer exec --nv \
     --home "${HOST_CACHE_DIR}" \
     --env ISAAC_ASSETS_PATH="${ASSETS_ROOT_PATH}" \
-    --env PYTHONUNBUFFERED=1 \
     -B "${HOST_CODE_DIR}:${CONTAINER_CODE}" \
-    -B "${HOST_CONVERTED_DIR}/usd:${CONTAINER_CONVERTED}" \
+    -B "${HOST_DATA_DIR}:${CONTAINER_DATA}" \
     -B "${HOST_CACHE_DIR}:${CONTAINER_CACHE}" \
     -B "${HOST_OUTPUT_DIR}:${CONTAINER_OUTPUT}" \
     -B "${HOST_ASSETS_DIR}:${CONTAINER_ASSETS}:ro" \
     -B "${HOST_KIT_CACHE_DIR}:/isaac-sim/kit/cache" \
     "${SIF_IMAGE}" \
-    /isaac-sim/python.sh -u "${SCRIPT_IN_CONTAINER}" \
+    /isaac-sim/python.sh "${SCRIPT_IN_CONTAINER}" \
     --usd "${USD_IN_CONTAINER}" \
     --output-dir "${CONTAINER_OUTPUT}" \
     --include-bottom \
     --frames 50 \
     --warmup 10 \
-    --lidar-distance 0.6 \
-    --lidars 12 \
-    --visualize
-
-echo "[Done] Legacy git raw outputs written to: ${OBJECT_OUTPUT_DIR}"
-echo "  - ${OBJECT_OUTPUT_DIR}/${TEST_ID}.npy"
-echo "  - ${OBJECT_OUTPUT_DIR}/${TEST_ID}_viz_intensity.png"
+    --visualize \
+    --save-debug-stage || echo "[WARNING] Failed to process ID: ${TEST_ID}"

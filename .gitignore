@@ -4,6 +4,7 @@ outputs/
 copy/
 logs/
 log/
+backup/
 test/
 GraspGen/runs/
 GraspGen/model/*.pth
