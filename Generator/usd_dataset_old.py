@@ -6,6 +6,7 @@ Simplified, modular structure: initialization → collection → storage → vis
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -31,10 +32,12 @@ import carb
 # Initialize Isaac Sim in headless mode
 simulation_app = SimulationApp({"headless": True, "renderer": "RayTracedLighting"})
 
-# Set asset root for containers
-LOCAL_ASSET_ROOT = "/isaacsim_assets/Assets/Isaac/5.1"
-simulation_app.set_setting("/persistent/isaac/asset_root/default", LOCAL_ASSET_ROOT)
-simulation_app.set_setting("/persistent/isaac/asset_root/nvidia", LOCAL_ASSET_ROOT)
+# Set asset root for containers — only apply when the path actually exists so that
+# local (non-container) runs don't break the pre-configured Isaac Sim default.
+LOCAL_ASSET_ROOT = os.environ.get("ISAAC_ASSETS_PATH", "/isaacsim_assets/Assets/Isaac/5.1")
+if os.path.isdir(LOCAL_ASSET_ROOT):
+    simulation_app.set_setting("/persistent/isaac/asset_root/default", LOCAL_ASSET_ROOT)
+    simulation_app.set_setting("/persistent/isaac/asset_root/nvidia", LOCAL_ASSET_ROOT)
 # RTX LiDAR annotators rely on the GenericModelOutput buffer being available on GPU.
 simulation_app.set_setting("/app/sensors/nv/lidar/outputBufferOnGPU", True)
 

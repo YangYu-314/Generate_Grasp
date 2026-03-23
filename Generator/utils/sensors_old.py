@@ -1,10 +1,13 @@
+import json
+import os
+
 import omni
 import omni.replicator.core as rep
 from isaacsim.sensors.camera import Camera
 from .utils import check_valid_quat, quat_from_euler, transform_local_to_world
 import isaacsim.core.utils.numpy.rotations as rot_utils
 import numpy as np
-from pxr import UsdGeom, Usd, Sdf
+from pxr import UsdGeom, Usd, Sdf, Vt
 
 
 class SensorBuilder:
@@ -256,6 +259,57 @@ class SensorBuilder:
 
         return sensor_configs
 
+    @staticmethod
+    def _apply_lidar_json_config(sensor_prim, json_path):
+        """Override an OmniLidar prim's emitter state and scan parameters from a JSON config file.
+
+        This is used locally when Isaac Sim assets (USD references) are unavailable and the
+        sensor was created as a default OmniLidar via the replicator API. It reads the bundled
+        JSON, then directly writes the emitter state arrays and core scan parameters onto the prim,
+        giving the same scan pattern as the full USD-referenced sensor.
+
+        Args:
+            sensor_prim: The OmniLidar Usd.Prim to configure.
+            json_path: Absolute path to the JSON lidar config file.
+        """
+        try:
+            with open(json_path) as f:
+                cfg = json.load(f)
+            profile = cfg["profile"]
+
+            # --- Core scan parameters ---
+            def _set(name, val, type_name):
+                attr = sensor_prim.GetAttribute(name)
+                if not attr or not attr.IsValid():
+                    attr = sensor_prim.CreateAttribute(name, type_name)
+                attr.Set(val)
+
+            _set("omni:sensor:Core:scanType",        profile.get("scanType", "ROTARY").upper(), Sdf.ValueTypeNames.Token)
+            _set("omni:sensor:Core:nearRangeM",      float(profile["nearRangeM"]),   Sdf.ValueTypeNames.Float)
+            _set("omni:sensor:Core:farRangeM",       float(profile["farRangeM"]),    Sdf.ValueTypeNames.Float)
+            _set("omni:sensor:Core:scanRateBaseHz",  int(profile["scanRateBaseHz"]), Sdf.ValueTypeNames.UInt)
+            _set("omni:sensor:Core:reportRateBaseHz",int(profile["reportRateBaseHz"]),Sdf.ValueTypeNames.UInt)
+
+            # --- Emitter states (one state per entry in JSON) ---
+            for idx, state in enumerate(profile.get("emitterStates", [])):
+                inst = f"s{idx + 1:03d}"  # s001, s002, …
+
+                # Ensure the multi-apply API schema instance is registered on the prim
+                sensor_prim.ApplyAPI("OmniSensorGenericLidarCoreEmitterStateAPI", inst)
+
+                az  = state.get("azimuthDeg", [])
+                el  = state.get("elevationDeg", [])
+                ft  = state.get("fireTimeNs", [])
+
+                prefix = f"omni:sensor:Core:emitterState:{inst}"
+                _set(f"{prefix}:azimuthDeg",  Vt.FloatArray([float(v) for v in az]),  Sdf.ValueTypeNames.FloatArray)
+                _set(f"{prefix}:elevationDeg",Vt.FloatArray([float(v) for v in el]),  Sdf.ValueTypeNames.FloatArray)
+                _set(f"{prefix}:fireTimeNs",  Vt.UIntArray([int(v)   for v in ft]),   Sdf.ValueTypeNames.UIntArray)
+
+            print(f"[SensorBuilder] Applied JSON config {os.path.basename(json_path)} to {sensor_prim.GetPath()}", flush=True)
+        except Exception as exc:
+            print(f"[SensorBuilder][Warning] Failed to apply JSON config {json_path}: {exc}", flush=True)
+
     def create_lidars(self, configs, stage, parent_path="/World/sensors"):
         """Create LiDAR sensors in the simulation environment based on provided configurations.
 
@@ -285,9 +339,51 @@ class SensorBuilder:
                 visualize=False,
                 force_camera_prim=False,
             )
-            # TODO: Customize LiDAR parameters as needed
 
-            sensor_prim = stage.GetPrimAtPath(path)
+            # Fallback: assets are unavailable (local execution without downloaded Isaac Sim assets).
+            # Create a default OmniLidar (no config/variant) via _call_replicator_api() which calls
+            # rep.functional.create.omni_lidar(). Then immediately override its emitter state from the
+            # bundled JSON, giving the full OS0 128-beam scan pattern without needing Nucleus/assets.
+            if sensor is None:
+                print(f"[SensorBuilder][Warning] OmniLidar creation failed for {path} "
+                      f"(Isaac Sim assets likely missing). Falling back to default OmniLidar + JSON config.", flush=True)
+                _, sensor = omni.kit.commands.execute(
+                    "IsaacSensorCreateRtxLidar",
+                    path=path,
+                    parent=None,
+                    translation=pos,
+                    orientation=quat,
+                    visualize=False,
+                    force_camera_prim=False,
+                )
+                if sensor is not None:
+                    # Locate the bundled JSON config shipped with isaacsim.sensors.rtx
+                    import importlib.util
+                    _spec = importlib.util.find_spec("isaacsim.sensors.rtx")
+                    _pkg_dir = os.path.dirname(_spec.origin) if _spec else None
+                    _json_path = None
+                    if _pkg_dir:
+                        # Walk up to the extension root: impl/ -> sensors/rtx/ -> isaacsim/ -> exts/...
+                        _ext_root = os.path.normpath(os.path.join(_pkg_dir, "..", "..", ".."))
+                        _json_path = os.path.join(
+                            _ext_root, "data", "lidar_configs", "Ouster", "OS0",
+                            "OS0_REV7_128ch10hz2048res.json",
+                        )
+                    if _json_path and os.path.isfile(_json_path):
+                        sensor_prim_for_cfg = stage.GetPrimAtPath(sensor.GetPath())
+                        self._apply_lidar_json_config(sensor_prim_for_cfg, _json_path)
+                    else:
+                        print(f"[SensorBuilder][Warning] Bundled OS0 JSON not found at {_json_path}; "
+                              f"default emitter state will be used.", flush=True)
+
+            if sensor is None:
+                print(f"[SensorBuilder][Error] Both sensor creation paths failed for {path}. Skipping.", flush=True)
+                continue
+
+            # sensor.GetPath() is the actual sensor prim (OmniLidar child or Camera prim).
+            # stage.GetPrimAtPath(path) may be the Xform wrapper when an asset reference is used,
+            # so always derive the prim from the returned sensor object.
+            sensor_prim = stage.GetPrimAtPath(sensor.GetPath())
             # Keep the LiDAR prim visible while debugging the old pipeline.
             sensor_prim.GetAttribute("visibility").Set(UsdGeom.Tokens.inherited)
             # Shrink minimum range to reduce near-field blind spots (keep high-density OS0 config).
@@ -309,7 +405,7 @@ class SensorBuilder:
                     max_attr = sensor_prim.CreateAttribute("maxRange", Sdf.ValueTypeNames.Float)
                 max_attr.Set(2.0)
             except Exception as exc:
-                print(f"[SensorBuilder][Warning] Failed to set min/max range for {path}: {exc}")
+                print(f"[SensorBuilder][Warning] Failed to set min/max range for {sensor.GetPath()}: {exc}")
 
             # Render product resolution kept modest for performance.
             render_product = rep.create.render_product(sensor.GetPath(), resolution=(1024, 1024))
