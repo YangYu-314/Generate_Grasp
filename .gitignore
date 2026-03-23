@@ -8,6 +8,7 @@ backup/
 test/
 GraspGen/runs/
 GraspGen/model/*.pth
+test_true_old_pair_batch/
 __pycache__/
 
 # Local one-off test helpers

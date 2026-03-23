@@ -200,15 +200,16 @@ def save_lidar_npy(
 
 def save_debug_stage(stage, output_path: Path) -> None:
     """
-    Export the current USD stage for debugging before any sampling starts.
+    Save a flattened USD snapshot before any sampling starts.
 
     Args:
         stage: Active USD stage
-        output_path: Output USDA/USD file path
+        output_path: Output USD file path
     """
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    stage.GetRootLayer().Export(str(output_path))
-    print(f"  Saved pre-sampling stage: {output_path}", flush=True)
+    flattened_layer = stage.Flatten()
+    flattened_layer.Export(str(output_path))
+    print(f"  Saved flattened pre-sampling stage: {output_path}", flush=True)
 
 
 def save_source_usd(src_usd: Path, output_dir: Path) -> None:
@@ -327,7 +328,7 @@ def process_usd_file(
         print(f"  Built {config['num_lidars']} LiDARs")
 
         if config.get("save_debug_stage", False):
-            debug_stage_path = output_dir / f"{usd_path.stem}_pre_sampling_stage.usda"
+            debug_stage_path = output_dir / f"{usd_path.stem}_pre_sampling_stage.usd"
             save_debug_stage(stage, debug_stage_path)
 
         # 4. Collect LiDAR points
@@ -412,7 +413,7 @@ def parse_args():
     )
     parser.add_argument(
         "--save-debug-stage", action="store_true",
-        help="Export a USD stage with the object and LiDAR sensors before collection."
+        help="Export a flattened USD stage with the object and LiDAR sensors before collection."
     )
     parser.add_argument(
         "--save-format", type=str, default="npz", choices=["npz", "npy"],

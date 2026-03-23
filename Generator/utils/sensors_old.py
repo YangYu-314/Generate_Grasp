@@ -255,7 +255,8 @@ class SensorBuilder:
                 "IsaacSensorCreateRtxLidar",
                 path=path,
                 parent=None,
-                config="OS0_REV7_128ch10hz2048res",
+                config="OS0",
+                variant="OS0_REV7_128ch10hz2048res",
                 translation=pos,
                 orientation=quat,
                 visualize=False,
@@ -264,7 +265,8 @@ class SensorBuilder:
             # TODO: Customize LiDAR parameters as needed
 
             sensor_prim = stage.GetPrimAtPath(path)
-            sensor_prim.GetAttribute("visibility").Set(UsdGeom.Tokens.invisible)
+            # Keep the LiDAR prim visible while debugging the old pipeline.
+            sensor_prim.GetAttribute("visibility").Set(UsdGeom.Tokens.inherited)
             # Shrink minimum range to reduce near-field blind spots (keep high-density OS0 config).
             try:
                 aux_attr = sensor_prim.GetAttribute("omni:sensor:Core:auxOutputType")
@@ -305,6 +307,8 @@ class SensorBuilder:
             annotators.append(annotator)
             print("[SensorBuilder] Created LiDAR sensor at:", path)
         
+        # Keep render products alive on the builder while debugging the old pipeline.
+        self.lidar_render_products = render_products
         # self.lidar_rp = list(zip(annotators, stable_maps, lidars))
         self.lidar_rp = list(zip(annotators, lidars))
         return None
@@ -394,7 +398,7 @@ class SensorBuilder:
         # for annotator, stable_map, sensor in self.lidar_rp:
         for annotator, sensor in self.lidar_rp:
             data = annotator.get_data()
-            # print(data)
+            print(data)
             if data and len(data["data"]) > 0:
                 points_local = np.array(data["data"])
                 if points_local.ndim == 1:
