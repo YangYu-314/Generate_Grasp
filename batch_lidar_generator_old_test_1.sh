@@ -80,6 +80,7 @@ apptainer exec --nv \
     --usd "${USD_IN_CONTAINER}" \
     --output-dir "${CONTAINER_OUTPUT}" \
     --include-bottom \
+    --lidars 6 \
     --frames 50 \
     --warmup 10 \
     --visualize \

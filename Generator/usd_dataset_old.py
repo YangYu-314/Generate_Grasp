@@ -35,6 +35,8 @@ simulation_app = SimulationApp({"headless": True, "renderer": "RayTracedLighting
 LOCAL_ASSET_ROOT = "/isaacsim_assets/Assets/Isaac/5.1"
 simulation_app.set_setting("/persistent/isaac/asset_root/default", LOCAL_ASSET_ROOT)
 simulation_app.set_setting("/persistent/isaac/asset_root/nvidia", LOCAL_ASSET_ROOT)
+# RTX LiDAR annotators rely on the GenericModelOutput buffer being available on GPU.
+simulation_app.set_setting("/app/sensors/nv/lidar/outputBufferOnGPU", True)
 
 # Import Isaac Sim modules after initialization
 import omni  # noqa: E402
@@ -122,24 +124,34 @@ def collect_lidar_points(
     Returns:
         Tuple of (points [N,3], intensities [N])
     """
+    print("[Debug] Enter collect_lidar_points", flush=True)
     timeline = omni.timeline.get_timeline_interface()
+    print("[Debug] About to call timeline.play()", flush=True)
     timeline.play()
+    print("[Debug] Returned from timeline.play()", flush=True)
     
     # Warmup frames
-    for _ in range(warmup):
+    for warmup_idx in range(warmup):
+        print(f"[Debug] Warmup {warmup_idx + 1}/{warmup}: before simulation_app.update()", flush=True)
         simulation_app.update()
+        print(f"[Debug] Warmup {warmup_idx + 1}/{warmup}: after simulation_app.update()", flush=True)
     
     # Collect frames
     points_list, intensities_list = [], []
     for i in range(frames):
+        print(f"[Debug] Frame {i + 1}/{frames}: before simulation_app.update()", flush=True)
         simulation_app.update()
+        print(f"[Debug] Frame {i + 1}/{frames}: after simulation_app.update()", flush=True)
+        print(f"[Debug] Frame {i + 1}/{frames}: before get_lidar_outputs()", flush=True)
         pts, inten = sensor_builder.get_lidar_outputs(stage, return_metadata=False)
+        print(f"[Debug] Frame {i + 1}/{frames}: after get_lidar_outputs()", flush=True)
         if len(pts) > 0:
             points_list.append(pts)
             intensities_list.append(inten)
         print(f"  Frame {i + 1}/{frames}: {len(pts)} points collected")
     
     timeline.stop()
+    print("[Debug] Returned from timeline.stop()", flush=True)
     
     # Concatenate all frames
     if not points_list:
@@ -330,14 +342,17 @@ def process_usd_file(
         if config.get("save_debug_stage", False):
             debug_stage_path = output_dir / f"{usd_path.stem}_pre_sampling_stage.usd"
             save_debug_stage(stage, debug_stage_path)
+            print("[Debug] Returned from save_debug_stage()", flush=True)
 
         # 4. Collect LiDAR points
+        print("[Debug] About to call collect_lidar_points()", flush=True)
         points, intensities = collect_lidar_points(
             stage,
             sensor_builder,
             frames=config["frames"],
             warmup=config["warmup"],
         )
+        print("[Debug] Returned from collect_lidar_points()", flush=True)
         
         if len(points) == 0:
             raise RuntimeError(f"No LiDAR returns for {usd_path}")

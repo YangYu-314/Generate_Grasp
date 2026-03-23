@@ -203,6 +203,23 @@ class SensorBuilder:
         
         return orientation
 
+    def _axis_aligned_lidar_positions(self, distance):
+        """Return six deterministic axis-aligned LiDAR poses facing the origin."""
+        positions = [
+            (distance, 0.0, 0.0),
+            (-distance, 0.0, 0.0),
+            (0.0, distance, 0.0),
+            (0.0, -distance, 0.0),
+            (0.0, 0.0, distance),
+            (0.0, 0.0, -distance),
+        ]
+
+        sensor_configs = dict()
+        for i, position in enumerate(positions):
+            orientation = self._position_to_orientation(position, is_lidar=True)
+            sensor_configs[f"sensor_{i}"] = (position, orientation)
+        return sensor_configs
+
     def generate_random_position(self, num_sensors, distance_lidar=3.0, distance_camera=2.5, is_lidar=True, include_bottom=False):
         """Generate uniformly distributed positions and orientations for sensors around the origin using Fibonacci sphere sampling.
 
@@ -224,6 +241,11 @@ class SensorBuilder:
         
         # Determine the distance based on sensor type
         distance = distance_lidar if is_lidar else distance_camera
+
+        # For old-pipeline debugging, a 6-LiDAR setup uses fixed axis-aligned views
+        # so we can rule out spherical sampling / orientation issues quickly.
+        if is_lidar and num_sensors == 6:
+            return self._axis_aligned_lidar_positions(distance)
         
         # Generate Fibonacci sphere sampling points
         positions, normals = self._fibonacci_sphere_sampling(num_sensors, distance)
@@ -247,6 +269,7 @@ class SensorBuilder:
         lidars = []
         render_products = []
         annotators = []
+        per_frame_annotators = []
         # stable_maps = []
 
         for name, (pos, quat) in configs.items():
@@ -300,17 +323,22 @@ class SensorBuilder:
                 # outputObjectId=True,
             )
             annotator.attach([render_product.path])
+            per_frame_annotator = rep.AnnotatorRegistry.get_annotator(
+                "IsaacExtractRTXSensorPointCloudNoAccumulator"
+            )
+            per_frame_annotator.attach([render_product.path])
             # stable_map = rep.AnnotatorRegistry.get_annotator("StableIdMap")
             # stable_map.attach([render_product.path])
             render_products.append(render_product)
             lidars.append(sensor)
             annotators.append(annotator)
+            per_frame_annotators.append(per_frame_annotator)
             print("[SensorBuilder] Created LiDAR sensor at:", path)
         
         # Keep render products alive on the builder while debugging the old pipeline.
         self.lidar_render_products = render_products
         # self.lidar_rp = list(zip(annotators, stable_maps, lidars))
-        self.lidar_rp = list(zip(annotators, lidars))
+        self.lidar_rp = list(zip(annotators, per_frame_annotators, lidars))
         return None
 
 
@@ -384,55 +412,104 @@ class SensorBuilder:
         return self.camera_extrinsics, self.camera_intrinsics
 
     
+    def _extract_lidar_points_and_intensity(self, data, sensor_path, source_label):
+        """Normalize annotator output into point and intensity arrays."""
+        if not data:
+            return None, None
+
+        raw_points = data.get("data")
+        if raw_points is None:
+            print(f"[SensorBuilder][Debug] {source_label} missing 'data' for {sensor_path}", flush=True)
+            return None, None
+
+        points_local = np.array(raw_points)
+        if points_local.size == 0:
+            return None, None
+
+        if points_local.ndim == 1:
+            size = points_local.size
+            if size % 3 == 0:
+                points_local = points_local.reshape((-1, 3))
+            elif size % 4 == 0:
+                points_local = points_local.reshape((-1, 4))[:, :3]
+            else:
+                print(
+                    f"[SensorBuilder][Warning] Unexpected {source_label} data shape for {sensor_path}: {points_local.shape}",
+                    flush=True,
+                )
+                return None, None
+
+        if points_local.ndim != 2 or points_local.shape[1] < 3:
+            print(
+                f"[SensorBuilder][Warning] {source_label} data has fewer than 3 cols for {sensor_path}: {points_local.shape}",
+                flush=True,
+            )
+            return None, None
+
+        intensity_raw = data.get("intensity")
+        if intensity_raw is None:
+            intensity = np.ones((points_local.shape[0],), dtype=np.float32)
+        else:
+            intensity = np.array(intensity_raw)
+            if intensity.ndim == 0 or intensity.size == 0:
+                print(
+                    f"[SensorBuilder][Warning] Empty intensity in {source_label} for {sensor_path}, using ones",
+                    flush=True,
+                )
+                intensity = np.ones((points_local.shape[0],), dtype=np.float32)
+            else:
+                if intensity.ndim > 1:
+                    intensity = intensity.reshape(-1)
+                if intensity.size != points_local.shape[0]:
+                    min_len = min(intensity.size, points_local.shape[0])
+                    points_local = points_local[:min_len]
+                    intensity = intensity[:min_len]
+
+        if points_local.shape[0] == 0:
+            return None, None
+
+        return points_local, intensity.astype(np.float32)
+
     def get_lidar_outputs(self, stage, return_metadata=False):
         """Get the LiDAR scan data from all created LiDAR sensors.
 
         Returns:
             scans (list): A list of LiDAR scan data from each sensor.
         """
+        print("[Debug][SensorBuilder] Enter get_lidar_outputs()", flush=True)
         scan_points = []
         scan_intensities = []
         # material_ids = []
         # object_ids = []
         # stable_maps = []
         # for annotator, stable_map, sensor in self.lidar_rp:
-        for annotator, sensor in self.lidar_rp:
+        for annotator, per_frame_annotator, sensor in self.lidar_rp:
+            sensor_path = sensor.GetPath()
+            print(f"[Debug][SensorBuilder] {sensor_path}: before ScanBuffer get_data()", flush=True)
             data = annotator.get_data()
-            print(data)
-            if data and len(data["data"]) > 0:
-                points_local = np.array(data["data"])
-                if points_local.ndim == 1:
-                    size = points_local.size
-                    if size == 0:
-                        continue
-                    if size % 3 == 0:
-                        points_local = points_local.reshape((-1, 3))
-                    elif size % 4 == 0:
-                        points_local = points_local.reshape((-1, 4))[:, :3]
-                    else:
-                        print(f"[SensorBuilder][Warning] Unexpected LiDAR data shape for {sensor.GetPath()}: {points_local.shape}")
-                        continue
-                if points_local.shape[1] < 3:
-                    print(f"[SensorBuilder][Warning] LiDAR data has fewer than 3 cols for {sensor.GetPath()}: {points_local.shape}")
-                    continue
+            print(f"[Debug][SensorBuilder] {sensor_path}: after ScanBuffer get_data()", flush=True)
+            points_local, intensity = self._extract_lidar_points_and_intensity(
+                data, sensor_path, "ScanBuffer"
+            )
 
-                intensity = np.array(data["intensity"])
-                if intensity.ndim == 0 or intensity.size == 0:
-                    print(f"[SensorBuilder][Warning] Empty intensity for {sensor.GetPath()}, dropping this scan")
-                    continue
-                if intensity.ndim > 1:
-                    intensity = intensity.reshape(-1)
+            print(f"[Debug][SensorBuilder] {sensor_path}: ScanBuffer points is None? {points_local is None}", flush=True)
 
-                if intensity.size != points_local.shape[0]:
-                    min_len = min(intensity.size, points_local.shape[0])
-                    points_local = points_local[:min_len]
-                    intensity = intensity[:min_len]
+            if points_local is None:
+                print(f"[Debug][SensorBuilder] {sensor_path}: before NoAccumulator get_data()", flush=True)
+                per_frame_data = per_frame_annotator.get_data()
+                print(f"[Debug][SensorBuilder] {sensor_path}: after NoAccumulator get_data()", flush=True)
+                points_local, intensity = self._extract_lidar_points_and_intensity(
+                    per_frame_data, sensor_path, "NoAccumulator"
+                )
+                if points_local is not None:
+                    scan_count = 0 if not data or data.get("data") is None else len(np.array(data.get("data")).reshape(-1))
+                    print(
+                        f"[SensorBuilder][Debug] ScanBuffer empty for {sensor_path}, falling back to NoAccumulator with {len(points_local)} points",
+                        flush=True,
+                    )
 
-                if points_local.shape[0] == 0 or intensity.size == 0:
-                    print(f"[SensorBuilder][Warning] Empty LiDAR return after trimming for {sensor.GetPath()}")
-                    continue
-
-                lidar_prim = stage.GetPrimAtPath(sensor.GetPath())
+            if points_local is not None:
+                lidar_prim = stage.GetPrimAtPath(sensor_path)
                 points_world = transform_local_to_world(points_local, lidar_prim)
                 scan_points.append(points_world)
                 scan_intensities.append(intensity)
@@ -447,6 +524,7 @@ class SensorBuilder:
         else:
             scan_points = np.zeros((0, 3), dtype=np.float32)
             scan_intensities = np.zeros((0,), dtype=np.float32)
+        print("[Debug][SensorBuilder] Leave get_lidar_outputs()", flush=True)
         # if return_metadata:
         #     if len(material_ids):
         #         material_ids = np.concatenate(material_ids, axis=0)
