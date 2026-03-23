@@ -492,32 +492,20 @@ def write_usd_from_parts(
         nv_coat = str(non_visual.get("coat", "none"))
         nv_attribute = str(non_visual.get("attribute", "none"))
 
-        cache_key = f"{material_key}:{visual_binding['mdl']}:{visual_binding['sub_identifier']}"
-        if cache_key not in visual_cache:
-            material_token = Tf.MakeValidIdentifier(
-                cache_key.replace("/", "_").replace(":", "__")
-            )
+        # Use the legacy visual-material authoring path so the test only varies
+        # the non-visual material application and binding behavior.
+        material_token = Tf.MakeValidIdentifier(material_key.replace(" ", "_"))
+        if material_token not in visual_cache:
             visual_mat_path = Sdf.Path(f"{looks_scope_path}/{material_token}")
             visual_mat = UsdShade.Material.Define(stage, visual_mat_path)
-            shader = UsdShade.Shader.Define(stage, visual_mat_path.AppendPath("Shader"))
-            mdl_asset_path = str((MATERIAL_DIR / visual_binding["mdl"]).as_posix())
-            # Follow the current Omniverse MDL schema so RTX/headless render paths
-            # consume the bound material as an MDL material rather than falling
-            # back to a debug-like appearance.
-            shader.CreateImplementationSourceAttr(UsdShade.Tokens.sourceAsset)
-            shader.SetSourceAsset(mdl_asset_path, "mdl")
-            shader.SetSourceAssetSubIdentifier(visual_binding["sub_identifier"], "mdl")
-            visual_mat.CreateSurfaceOutput("mdl").ConnectToSource(shader.ConnectableAPI(), "out")
-            visual_mat.CreateDisplacementOutput("mdl").ConnectToSource(shader.ConnectableAPI(), "out")
-            visual_mat.CreateVolumeOutput("mdl").ConnectToSource(shader.ConnectableAPI(), "out")
             log(
                 f"[Step] [{object_id}] Applying non-visual material to part {label}: "
                 f"base={nv_base} coat={nv_coat} attribute={nv_attribute}"
             )
             apply_nonvisual_material(visual_mat.GetPrim(), nv_base, nv_coat, nv_attribute)
-            visual_cache[cache_key] = visual_mat
+            visual_cache[material_token] = visual_mat
 
-        UsdShade.MaterialBindingAPI.Apply(mesh_prim_prim).Bind(visual_cache[cache_key])
+        UsdShade.MaterialBindingAPI.Apply(mesh_prim_prim).Bind(visual_cache[material_token])
 
         physics_token = Tf.MakeValidIdentifier(f"{material_key}_part{label}")
         phys_mat_path = Sdf.Path(f"{phys_scope_path}/{physics_token}")
@@ -539,10 +527,6 @@ def write_usd_from_parts(
         mesh_prim_prim.CreateAttribute("customData:non_visual_base", Sdf.ValueTypeNames.String).Set(nv_base)
         mesh_prim_prim.CreateAttribute("customData:non_visual_coat", Sdf.ValueTypeNames.String).Set(nv_coat)
         mesh_prim_prim.CreateAttribute("customData:non_visual_attribute", Sdf.ValueTypeNames.String).Set(nv_attribute)
-        mesh_prim_prim.CreateAttribute("customData:visual_mdl", Sdf.ValueTypeNames.String).Set(visual_binding["mdl"])
-        mesh_prim_prim.CreateAttribute("customData:visual_sub_identifier", Sdf.ValueTypeNames.String).Set(
-            visual_binding["sub_identifier"]
-        )
 
     obj_xform.GetPrim().CreateAttribute("customData:file_id", Sdf.ValueTypeNames.String).Set(object_id)
     obj_xform.GetPrim().CreateAttribute("customData:object_name", Sdf.ValueTypeNames.String).Set(object_name)
