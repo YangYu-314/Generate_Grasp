@@ -41,6 +41,7 @@ CAMERA_WARMUP="${CAMERA_WARMUP:-3}"
 CAMERA_READY_TIMEOUT="${CAMERA_READY_TIMEOUT:-60}"
 CAMERA_MAX_DEPTH="${CAMERA_MAX_DEPTH:-2.0}"
 GROUND_PLANE="${GROUND_PLANE:-0}"
+SAVE_DEBUG_STAGE="${SAVE_DEBUG_STAGE:-0}"
 WARMUP="${WARMUP:-10}"
 
 RUN_TAG="${SLURM_JOB_ID:-manual_$$}"
@@ -60,6 +61,10 @@ ASSETS_ROOT_PATH="${CONTAINER_ASSETS}/Assets/Isaac/5.1"
 GROUND_ARGS=()
 if [[ "${GROUND_PLANE}" == "1" ]]; then
     GROUND_ARGS+=(--ground-plane)
+fi
+DEBUG_ARGS=()
+if [[ "${SAVE_DEBUG_STAGE}" == "1" ]]; then
+    DEBUG_ARGS+=(--save-debug-stage)
 fi
 
 if [[ "${TARGET_INPUT}" == *.usd ]]; then
@@ -162,7 +167,7 @@ apptainer exec --nv \
     --camera-ready-timeout "${CAMERA_READY_TIMEOUT}" \
     --camera-max-depth "${CAMERA_MAX_DEPTH}" \
     "${GROUND_ARGS[@]}" \
-    --save-debug-stage
+    "${DEBUG_ARGS[@]}"
 
 echo "[Job] Finished at $(date)"
 echo "[Job] Render outputs saved under: ${OBJECT_OUTPUT_DIR}"
