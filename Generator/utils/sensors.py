@@ -183,6 +183,31 @@ class SensorBuilder:
         
         return positions, normals
 
+    def _fibonacci_upper_hemisphere_sampling(self, num_points, distance):
+        """Generate uniformly distributed points on the upper hemisphere."""
+        golden_angle = np.pi * (3.0 - np.sqrt(5.0))
+
+        positions = []
+        normals = []
+
+        for i in range(num_points):
+            # Uniformly sample z on [0, 1] while avoiding the exact horizon.
+            z = 1.0 - (i + 0.5) / num_points
+            radius_at_z = np.sqrt(max(0.0, 1.0 - z * z))
+            theta = golden_angle * i
+
+            x = np.cos(theta) * radius_at_z * distance
+            y = np.sin(theta) * radius_at_z * distance
+            z_world = z * distance
+
+            position = (x, y, z_world)
+            normal = (x / distance, y / distance, z_world / distance)
+
+            positions.append(position)
+            normals.append(normal)
+
+        return positions, normals
+
     def _position_to_orientation(self, position, is_lidar=True):
         """Convert a position on the sphere to a sensor orientation pointing inward to the center.
         
@@ -225,6 +250,19 @@ class SensorBuilder:
             dtype=np.float32,
         )
 
+    def _z_rotation_matrix(self, angle_rad):
+        """Generate a rotation matrix about the world z-axis."""
+        cos_a = np.cos(angle_rad)
+        sin_a = np.sin(angle_rad)
+        return np.array(
+            [
+                [cos_a, -sin_a, 0.0],
+                [sin_a, cos_a, 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            dtype=np.float32,
+        )
+
     def generate_random_position(
         self,
         num_sensors,
@@ -256,12 +294,19 @@ class SensorBuilder:
         # Determine the distance based on sensor type
         distance = distance_lidar if is_lidar else distance_camera
         
-        # Generate Fibonacci sphere sampling points
-        positions, normals = self._fibonacci_sphere_sampling(num_sensors, distance)
+        # LiDARs keep the full-sphere coverage, while RGB cameras stay on the
+        # upper hemisphere to avoid strong upward-looking views.
+        if is_lidar:
+            positions, normals = self._fibonacci_sphere_sampling(num_sensors, distance)
+        else:
+            positions, normals = self._fibonacci_upper_hemisphere_sampling(num_sensors, distance)
 
         if randomize:
             rng = np.random.default_rng(rng_seed)
-            rot = self._random_rotation_matrix(rng)
+            if is_lidar:
+                rot = self._random_rotation_matrix(rng)
+            else:
+                rot = self._z_rotation_matrix(float(rng.uniform(0.0, 2.0 * np.pi)))
             positions = [tuple((rot @ np.asarray(pos, dtype=np.float32)).tolist()) for pos in positions]
             normals = [tuple((rot @ np.asarray(normal, dtype=np.float32)).tolist()) for normal in normals]
         
@@ -377,6 +422,9 @@ class SensorBuilder:
             prim.GetAttribute("verticalAperture").Set(24.0)
             camera.set_clipping_range(0.001, 100.0)
             camera.initialize()
+            # Keep sensor camera prims out of the rendered scene so one view does
+            # not accidentally capture other camera prims/gizmos.
+            UsdGeom.Imageable(prim).MakeInvisible()
             if hasattr(camera, "add_rgba_to_frame"):
                 try:
                     camera.add_rgba_to_frame()

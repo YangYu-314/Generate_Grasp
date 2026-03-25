@@ -630,7 +630,7 @@ def parse_args():
         help="Radius to position LiDARs around object."
     )
     parser.add_argument(
-        "--camera-distance", type=float, default=0.8,
+        "--camera-distance", type=float, default=0.5,
         help="Radius to position cameras around object."
     )
     parser.add_argument(
