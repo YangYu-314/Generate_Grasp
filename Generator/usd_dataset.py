@@ -73,31 +73,81 @@ def _set_rotate_xyz(prim, rotation_xyz):
 
 
 def setup_lighting(stage) -> None:
-    """Create a simple studio-style lighting rig for more stable RGB renders."""
+    """Create a restrained product-shot lighting rig for RGB renders."""
     if not stage.GetPrimAtPath("/World/Lights").IsValid():
         stage.DefinePrim("/World/Lights", "Xform")
 
     dome = UsdLux.DomeLight.Define(stage, "/World/Lights/DomeLight")
-    dome.CreateIntensityAttr(250.0)
-    dome.CreateColorAttr(Gf.Vec3f(1.0, 1.0, 1.0))
+    dome.CreateIntensityAttr(90.0)
+    dome.CreateColorAttr(Gf.Vec3f(0.96, 0.97, 1.0))
 
     key = UsdLux.DistantLight.Define(stage, "/World/Lights/KeyLight")
-    key.CreateIntensityAttr(3200.0)
-    key.CreateColorAttr(Gf.Vec3f(1.0, 0.98, 0.95))
-    key.CreateAngleAttr(0.53)
-    _set_rotate_xyz(key.GetPrim(), Gf.Vec3f(45.0, 0.0, 35.0))
+    key.CreateIntensityAttr(1400.0)
+    key.CreateColorAttr(Gf.Vec3f(1.0, 0.96, 0.92))
+    key.CreateAngleAttr(1.4)
+    _set_rotate_xyz(key.GetPrim(), Gf.Vec3f(52.0, 0.0, 28.0))
 
     fill = UsdLux.DistantLight.Define(stage, "/World/Lights/FillLight")
-    fill.CreateIntensityAttr(1200.0)
-    fill.CreateColorAttr(Gf.Vec3f(0.92, 0.96, 1.0))
-    fill.CreateAngleAttr(1.0)
-    _set_rotate_xyz(fill.GetPrim(), Gf.Vec3f(20.0, 0.0, -120.0))
+    fill.CreateIntensityAttr(260.0)
+    fill.CreateColorAttr(Gf.Vec3f(0.9, 0.94, 1.0))
+    fill.CreateAngleAttr(4.0)
+    _set_rotate_xyz(fill.GetPrim(), Gf.Vec3f(32.0, 0.0, -118.0))
 
-    rim = UsdLux.DistantLight.Define(stage, "/World/Lights/RimLight")
-    rim.CreateIntensityAttr(1600.0)
-    rim.CreateColorAttr(Gf.Vec3f(1.0, 1.0, 1.0))
-    rim.CreateAngleAttr(0.8)
-    _set_rotate_xyz(rim.GetPrim(), Gf.Vec3f(-30.0, 0.0, 140.0))
+    rim_path = "/World/Lights/RimLight"
+    if stage.GetPrimAtPath(rim_path).IsValid():
+        stage.RemovePrim(rim_path)
+
+
+def add_ground_plane(stage, z_height: float = -0.3, half_extent: float = 40.0) -> str:
+    """Add a large visual ground plane with a wood MDL material."""
+    stage.DefinePrim("/World/Ground", "Xform")
+    plane_path = "/World/Ground/WoodPlane"
+    plane = UsdGeom.Mesh.Define(stage, plane_path)
+    plane.CreatePointsAttr(
+        [
+            (-half_extent, -half_extent, z_height),
+            (half_extent, -half_extent, z_height),
+            (half_extent, half_extent, z_height),
+            (-half_extent, half_extent, z_height),
+        ]
+    )
+    plane.CreateFaceVertexCountsAttr([3, 3])
+    plane.CreateFaceVertexIndicesAttr([0, 1, 2, 0, 2, 3])
+    plane.CreateSubdivisionSchemeAttr("none")
+    plane.GetPrim().CreateAttribute("doubleSided", Sdf.ValueTypeNames.Bool).Set(True)
+
+    primvars_api = UsdGeom.PrimvarsAPI(plane)
+    st = primvars_api.CreatePrimvar("st", Sdf.ValueTypeNames.TexCoord2fArray, UsdGeom.Tokens.varying)
+    st.Set(
+        [
+            Gf.Vec2f(0.0, 0.0),
+            Gf.Vec2f(20.0, 0.0),
+            Gf.Vec2f(20.0, 20.0),
+            Gf.Vec2f(0.0, 20.0),
+        ]
+    )
+
+    material_path = "/Looks/WoodGround"
+    material = UsdShade.Material.Define(stage, material_path)
+
+    mdl_shader = UsdShade.Shader.Define(stage, f"{material_path}/Shader")
+    mdl_shader.CreateImplementationSourceAttr(UsdShade.Tokens.sourceAsset)
+    mdl_shader.SetSourceAsset("/material/Wood/Oak.mdl", "mdl")
+    mdl_shader.SetSourceAssetSubIdentifier("Oak", "mdl")
+    material.CreateSurfaceOutput("mdl").ConnectToSource(mdl_shader.ConnectableAPI(), "out")
+    material.CreateDisplacementOutput("mdl").ConnectToSource(mdl_shader.ConnectableAPI(), "out")
+    material.CreateVolumeOutput("mdl").ConnectToSource(mdl_shader.ConnectableAPI(), "out")
+
+    preview = UsdShade.Shader.Define(stage, f"{material_path}/PreviewSurface")
+    preview.CreateIdAttr("UsdPreviewSurface")
+    preview.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(0.46, 0.33, 0.21))
+    preview.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(0.55)
+    preview.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(0.0)
+    preview.CreateOutput("surface", Sdf.ValueTypeNames.Token)
+    material.CreateSurfaceOutput().ConnectToSource(preview.ConnectableAPI(), "surface")
+
+    UsdShade.MaterialBindingAPI.Apply(plane.GetPrim()).Bind(material)
+    return plane_path
 
 
 def reference_usd(stage, usd_path: Path) -> str:
@@ -113,7 +163,7 @@ def reference_usd(stage, usd_path: Path) -> str:
     return str(object_prim.GetPath())
 
 
-def setup_stage(stage, usd_path: Path) -> str:
+def setup_stage(stage, usd_path: Path, add_ground: bool = False) -> str:
     """
     Initialize stage and reference USD file.
     
@@ -125,6 +175,8 @@ def setup_stage(stage, usd_path: Path) -> str:
         Path to the object prim
     """
     init_stage(stage)
+    if add_ground:
+        add_ground_plane(stage)
     obj_path = reference_usd(stage, usd_path)
     return obj_path
 
@@ -276,6 +328,64 @@ def collect_lidar_points(
     all_intensities = np.concatenate(intensities_list, axis=0).astype(np.float32)
     
     return all_points, all_intensities
+
+
+def _count_valid_camera_rgb_frames(rgbd_outputs) -> int:
+    """Count camera outputs that contain a non-empty RGB frame."""
+    valid = 0
+    for output in rgbd_outputs:
+        rgb = np.asarray(output.get("rgb"))
+        if rgb.ndim == 3 and rgb.shape[0] > 0 and rgb.shape[1] > 0 and rgb.shape[2] >= 3:
+            valid += 1
+    return valid
+
+
+def wait_for_camera_rgbd_outputs(
+    sensor_builder: SensorBuilder,
+    warmup_frames: int,
+    max_extra_frames: int,
+):
+    """Advance the simulation until camera RGB outputs are non-empty or we time out."""
+    for _ in range(max(0, warmup_frames)):
+        simulation_app.update()
+
+    outputs = sensor_builder.get_camera_rgbd_outputs()
+    expected = len(getattr(sensor_builder, "cameras", []))
+    valid = _count_valid_camera_rgb_frames(outputs)
+
+    if expected == 0 or valid == expected:
+        return outputs
+
+    print(
+        f"  [CameraWarmup] Initial camera readiness: {valid}/{expected} "
+        f"after {warmup_frames} warmup frames",
+        flush=True,
+    )
+
+    for extra_idx in range(1, max(0, max_extra_frames) + 1):
+        simulation_app.update()
+        outputs = sensor_builder.get_camera_rgbd_outputs()
+        valid = _count_valid_camera_rgb_frames(outputs)
+        if valid == expected:
+            print(
+                f"  [CameraWarmup] All {expected} camera frames ready after "
+                f"{warmup_frames + extra_idx} warmup frames",
+                flush=True,
+            )
+            return outputs
+        if extra_idx in {1, 2, 3, 5, 10, 20, max_extra_frames}:
+            print(
+                f"  [CameraWarmup] Waiting for camera frames: {valid}/{expected} "
+                f"ready after {warmup_frames + extra_idx} warmup frames",
+                flush=True,
+            )
+
+    print(
+        f"  [CameraWarmup][Warning] Proceeding with {valid}/{expected} valid camera "
+        f"frames after {warmup_frames + max(0, max_extra_frames)} warmup frames",
+        flush=True,
+    )
+    return outputs
 
 
 # ============= Data Storage =============
@@ -500,7 +610,7 @@ def process_usd_file(
         # 1. Initialize stage and USD
         ctx = omni.usd.get_context()
         stage = ctx.get_stage()
-        object_path = setup_stage(stage, usd_path)
+        object_path = setup_stage(stage, usd_path, add_ground=config.get("add_ground_plane", False))
 
         # Prepare output directory early so we can optionally export the stage
         # before any sensor collection happens.
@@ -565,9 +675,11 @@ def process_usd_file(
 
             # 6. Capture RGBD bundle (optional)
             if config["num_cameras"] > 0:
-                for _ in range(config["camera_warmup"]):
-                    simulation_app.update()
-                rgbd_outputs = sensor_builder.get_camera_rgbd_outputs()
+                rgbd_outputs = wait_for_camera_rgbd_outputs(
+                    sensor_builder,
+                    warmup_frames=config["camera_warmup"],
+                    max_extra_frames=config.get("camera_ready_timeout", 60),
+                )
                 pointclouds = sensor_builder.get_camera_pointclouds(
                     rgbd_outputs,
                     max_depth=config["camera_max_depth"],
@@ -638,8 +750,16 @@ def parse_args():
         help="Additional warmup frames before grabbing RGBD outputs."
     )
     parser.add_argument(
+        "--camera-ready-timeout", type=int, default=60,
+        help="Maximum extra simulation frames to wait for non-empty camera RGB outputs."
+    )
+    parser.add_argument(
         "--camera-max-depth", type=float, default=2.0,
         help="Depth cap used for RGBD point cloud export and depth visualization."
+    )
+    parser.add_argument(
+        "--ground-plane", action="store_true",
+        help="Add a large ground plane beneath the object for RGB rendering."
     )
     parser.add_argument(
         "--include-bottom", action="store_true", default=True, dest="include_bottom",
@@ -678,7 +798,9 @@ def main():
         "lidar_distance": args.lidar_distance,
         "camera_distance": args.camera_distance,
         "camera_warmup": args.camera_warmup,
+        "camera_ready_timeout": args.camera_ready_timeout,
         "camera_max_depth": args.camera_max_depth,
+        "add_ground_plane": args.ground_plane,
         "include_bottom": args.include_bottom,
         "visualize": args.visualize,
         "save_debug_stage": args.save_debug_stage,

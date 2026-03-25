@@ -186,13 +186,16 @@ class SensorBuilder:
     def _fibonacci_upper_hemisphere_sampling(self, num_points, distance):
         """Generate uniformly distributed points on the upper hemisphere."""
         golden_angle = np.pi * (3.0 - np.sqrt(5.0))
+        min_z_fraction = 0.5
 
         positions = []
         normals = []
 
         for i in range(num_points):
-            # Uniformly sample z on [0, 1] while avoiding the exact horizon.
-            z = 1.0 - (i + 0.5) / num_points
+            # Keep cameras on the upper half of the upper hemisphere so views stay
+            # elevated without changing the camera radius or focal settings.
+            z01 = 1.0 - (i + 0.5) / num_points
+            z = min_z_fraction + (1.0 - min_z_fraction) * z01
             radius_at_z = np.sqrt(max(0.0, 1.0 - z * z))
             theta = golden_angle * i
 

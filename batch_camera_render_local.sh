@@ -38,7 +38,9 @@ USD_SOURCE_MODE="${USD_SOURCE_MODE:-test_with_nonvisual}"
 CAMERAS="${CAMERAS:-8}"
 CAMERA_DISTANCE="${CAMERA_DISTANCE:-0.5}"
 CAMERA_WARMUP="${CAMERA_WARMUP:-3}"
+CAMERA_READY_TIMEOUT="${CAMERA_READY_TIMEOUT:-60}"
 CAMERA_MAX_DEPTH="${CAMERA_MAX_DEPTH:-2.0}"
+GROUND_PLANE="${GROUND_PLANE:-0}"
 WARMUP="${WARMUP:-10}"
 
 RUN_TAG="${SLURM_JOB_ID:-manual_$$}"
@@ -55,6 +57,10 @@ CONTAINER_TEST_ROOT="/test_root"
 
 SCRIPT_IN_CONTAINER="${CONTAINER_CODE}/Generator/usd_dataset.py"
 ASSETS_ROOT_PATH="${CONTAINER_ASSETS}/Assets/Isaac/5.1"
+GROUND_ARGS=()
+if [[ "${GROUND_PLANE}" == "1" ]]; then
+    GROUND_ARGS+=(--ground-plane)
+fi
 
 if [[ "${TARGET_INPUT}" == *.usd ]]; then
     HOST_USD_FILE="${TARGET_INPUT}"
@@ -153,7 +159,9 @@ apptainer exec --nv \
     --cameras "${CAMERAS}" \
     --camera-distance "${CAMERA_DISTANCE}" \
     --camera-warmup "${CAMERA_WARMUP}" \
+    --camera-ready-timeout "${CAMERA_READY_TIMEOUT}" \
     --camera-max-depth "${CAMERA_MAX_DEPTH}" \
+    "${GROUND_ARGS[@]}" \
     --save-debug-stage
 
 echo "[Job] Finished at $(date)"
