@@ -7,6 +7,9 @@ log/
 test/
 GraspGen/runs/
 __pycache__/
+backup/
+GraspGen/model/
+test_true_old_pair_batch/
 
 # Local one-off test helpers
 batch_build_usd_without_nonvisual_0001.sh

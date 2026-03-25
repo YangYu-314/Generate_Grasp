@@ -38,6 +38,50 @@ OUTPUT_LAYOUT = "grouped"
 
 _SIM_APP = None
 _MATERIAL_CONFIG: Dict[str, object] | None = None
+_VISUAL_PREVIEW_PROFILES: Dict[str, Dict[str, float | Tuple[float, float, float]]] = {
+    "plastic": {
+        "diffuseColor": (0.70, 0.70, 0.72),
+        "roughness": 0.42,
+        "metallic": 0.0,
+        "opacity": 1.0,
+    },
+    "steel": {
+        "diffuseColor": (0.66, 0.67, 0.69),
+        "roughness": 0.18,
+        "metallic": 1.0,
+        "opacity": 1.0,
+    },
+    "aluminum": {
+        "diffuseColor": (0.77, 0.78, 0.80),
+        "roughness": 0.15,
+        "metallic": 1.0,
+        "opacity": 1.0,
+    },
+    "rubber": {
+        "diffuseColor": (0.10, 0.10, 0.11),
+        "roughness": 0.86,
+        "metallic": 0.0,
+        "opacity": 1.0,
+    },
+    "wood": {
+        "diffuseColor": (0.45, 0.30, 0.18),
+        "roughness": 0.62,
+        "metallic": 0.0,
+        "opacity": 1.0,
+    },
+    "ceramic_glass": {
+        "diffuseColor": (0.86, 0.86, 0.84),
+        "roughness": 0.24,
+        "metallic": 0.0,
+        "opacity": 1.0,
+    },
+    "clear_glass": {
+        "diffuseColor": (0.76, 0.84, 0.90),
+        "roughness": 0.04,
+        "metallic": 0.0,
+        "opacity": 0.18,
+    },
+}
 
 
 def _configure_stdio() -> None:
@@ -199,6 +243,13 @@ def choose_visual_binding(
         "mdl": str(selected["mdl"]),
         "sub_identifier": str(selected["sub_identifier"]),
     }
+
+
+def get_visual_preview_profile(material_key: str) -> Dict[str, float | Tuple[float, float, float]]:
+    profile = _VISUAL_PREVIEW_PROFILES.get(material_key)
+    if profile is not None:
+        return profile
+    return _VISUAL_PREVIEW_PROFILES["plastic"]
 
 
 def resolve_physics_profile(
@@ -413,7 +464,7 @@ def write_usd_from_parts(
     log(f"[Step] [{object_id}] Preparing USD authoring for {len(parts)} parts -> {out_path}")
     ensure_sim_app()
     from isaacsim.sensors.rtx import apply_nonvisual_material  # type: ignore
-    from pxr import PhysxSchema, Sdf, Tf, Usd, UsdGeom, UsdPhysics, UsdShade  # type: ignore
+    from pxr import Gf, PhysxSchema, Sdf, Tf, Usd, UsdGeom, UsdPhysics, UsdShade  # type: ignore
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if out_path.exists():
@@ -481,6 +532,7 @@ def write_usd_from_parts(
             rng=rng,
         )
         visual_binding = choose_visual_binding(material_entry, visual_mode=visual_mode, rng=rng)
+        preview_profile = get_visual_preview_profile(material_key)
         log(
             f"[Step] [{object_id}] Part {label} resolved material "
             f"canonical={material_key} friction={part_friction:.4f} "
@@ -510,6 +562,18 @@ def write_usd_from_parts(
             visual_mat.CreateSurfaceOutput("mdl").ConnectToSource(shader.ConnectableAPI(), "out")
             visual_mat.CreateDisplacementOutput("mdl").ConnectToSource(shader.ConnectableAPI(), "out")
             visual_mat.CreateVolumeOutput("mdl").ConnectToSource(shader.ConnectableAPI(), "out")
+            # Also author a UsdPreviewSurface fallback so generic RGB viewers still
+            # show a sensible visual material when they do not consume MDL outputs.
+            preview_shader = UsdShade.Shader.Define(stage, visual_mat_path.AppendPath("PreviewSurface"))
+            preview_shader.CreateIdAttr("UsdPreviewSurface")
+            preview_shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(
+                Gf.Vec3f(*preview_profile["diffuseColor"])
+            )
+            preview_shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(float(preview_profile["roughness"]))
+            preview_shader.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(float(preview_profile["metallic"]))
+            preview_shader.CreateInput("opacity", Sdf.ValueTypeNames.Float).Set(float(preview_profile["opacity"]))
+            preview_shader.CreateOutput("surface", Sdf.ValueTypeNames.Token)
+            visual_mat.CreateSurfaceOutput().ConnectToSource(preview_shader.ConnectableAPI(), "surface")
             log(
                 f"[Step] [{object_id}] Applying non-visual material to part {label}: "
                 f"base={nv_base} coat={nv_coat} attribute={nv_attribute}"
