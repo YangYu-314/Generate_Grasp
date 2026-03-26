@@ -252,6 +252,40 @@ def get_visual_preview_profile(material_key: str) -> Dict[str, float | Tuple[flo
     return _VISUAL_PREVIEW_PROFILES["plastic"]
 
 
+def is_laptop_screen_part(category: str, part_name: str) -> bool:
+    return category.strip().lower() == "laptop" and part_name.strip().lower() == "screen"
+
+
+def choose_laptop_screen_backing_material(parts: Sequence[Dict[str, object]]) -> str:
+    """Choose the material that should be reused for the back of laptop screens."""
+    named_materials = [
+        (
+            str(part.get("name", "")).strip().lower(),
+            str(part.get("material", "plastic")).strip().lower(),
+        )
+        for part in parts
+    ]
+
+    for target_name in ("screen_frame", "display_frame", "screen_bezel", "bezel"):
+        for part_name, material_name in named_materials:
+            if part_name == target_name:
+                return material_name
+
+    for part_name, material_name in named_materials:
+        if "screen" in part_name and "frame" in part_name:
+            return material_name
+
+    for part_name, material_name in named_materials:
+        if part_name.endswith("frame") and "base" not in part_name:
+            return material_name
+
+    for part_name, material_name in named_materials:
+        if part_name == "base_frame":
+            return material_name
+
+    return "plastic"
+
+
 def resolve_physics_profile(
     material_name: str,
     explicit_density: object,
@@ -482,6 +516,13 @@ def write_usd_from_parts(
     physx_body.GetDisableGravityAttr().Set(True)
 
     visual_cache: Dict[str, UsdShade.Material] = {}
+    laptop_screen_backing_material = None
+    if category.strip().lower() == "laptop":
+        laptop_screen_backing_material = choose_laptop_screen_backing_material(parts)
+        log(
+            f"[Step] [{object_id}] Laptop screen backing will reuse material "
+            f"'{laptop_screen_backing_material}'."
+        )
     vertex_rotation = None
     if is_rotate:
         angle = np.deg2rad(90.0)
@@ -494,8 +535,56 @@ def write_usd_from_parts(
     stage.DefinePrim(phys_scope_path, "Scope")
     log(f"[Step] [{object_id}] Stage initialized with Looks and Physics scopes")
 
+    def get_or_create_visual_material(
+        cache_key: str,
+        material_key: str,
+        visual_binding: Dict[str, str],
+        preview_profile: Dict[str, float | Tuple[float, float, float]],
+        nv_base: str,
+        nv_coat: str,
+        nv_attribute: str,
+        debug_label: str,
+    ) -> UsdShade.Material:
+        if cache_key not in visual_cache:
+            material_token = Tf.MakeValidIdentifier(
+                cache_key.replace("/", "_").replace(":", "__")
+            )
+            visual_mat_path = Sdf.Path(f"{looks_scope_path}/{material_token}")
+            visual_mat = UsdShade.Material.Define(stage, visual_mat_path)
+            shader = UsdShade.Shader.Define(stage, visual_mat_path.AppendPath("Shader"))
+            mdl_asset_path = str((MATERIAL_DIR / visual_binding["mdl"]).as_posix())
+            # Follow the current Omniverse MDL schema so RTX/headless render paths
+            # consume the bound material as an MDL material rather than falling
+            # back to a debug-like appearance.
+            shader.CreateImplementationSourceAttr(UsdShade.Tokens.sourceAsset)
+            shader.SetSourceAsset(mdl_asset_path, "mdl")
+            shader.SetSourceAssetSubIdentifier(visual_binding["sub_identifier"], "mdl")
+            visual_mat.CreateSurfaceOutput("mdl").ConnectToSource(shader.ConnectableAPI(), "out")
+            visual_mat.CreateDisplacementOutput("mdl").ConnectToSource(shader.ConnectableAPI(), "out")
+            visual_mat.CreateVolumeOutput("mdl").ConnectToSource(shader.ConnectableAPI(), "out")
+            # Also author a UsdPreviewSurface fallback so generic RGB viewers still
+            # show a sensible visual material when they do not consume MDL outputs.
+            preview_shader = UsdShade.Shader.Define(stage, visual_mat_path.AppendPath("PreviewSurface"))
+            preview_shader.CreateIdAttr("UsdPreviewSurface")
+            preview_shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(
+                Gf.Vec3f(*preview_profile["diffuseColor"])
+            )
+            preview_shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(float(preview_profile["roughness"]))
+            preview_shader.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(float(preview_profile["metallic"]))
+            preview_shader.CreateInput("opacity", Sdf.ValueTypeNames.Float).Set(float(preview_profile["opacity"]))
+            preview_shader.CreateOutput("surface", Sdf.ValueTypeNames.Token)
+            visual_mat.CreateSurfaceOutput().ConnectToSource(preview_shader.ConnectableAPI(), "surface")
+            log(
+                f"[Step] [{object_id}] Applying non-visual material to {debug_label}: "
+                f"base={nv_base} coat={nv_coat} attribute={nv_attribute}"
+            )
+            apply_nonvisual_material(visual_mat.GetPrim(), nv_base, nv_coat, nv_attribute)
+            visual_cache[cache_key] = visual_mat
+        return visual_cache[cache_key]
+
     for part in parts:
         label = int(part["label"])
+        part_name = str(part.get("name", f"part_{label}"))
         material_name = str(part.get("material", "plastic")).lower()
         verts = np.asarray(part["vertices"])
         if vertex_rotation is not None:
@@ -545,43 +634,64 @@ def write_usd_from_parts(
         nv_attribute = str(non_visual.get("attribute", "none"))
 
         cache_key = f"{material_key}:{visual_binding['mdl']}:{visual_binding['sub_identifier']}"
-        if cache_key not in visual_cache:
-            material_token = Tf.MakeValidIdentifier(
-                cache_key.replace("/", "_").replace(":", "__")
-            )
-            visual_mat_path = Sdf.Path(f"{looks_scope_path}/{material_token}")
-            visual_mat = UsdShade.Material.Define(stage, visual_mat_path)
-            shader = UsdShade.Shader.Define(stage, visual_mat_path.AppendPath("Shader"))
-            mdl_asset_path = str((MATERIAL_DIR / visual_binding["mdl"]).as_posix())
-            # Follow the current Omniverse MDL schema so RTX/headless render paths
-            # consume the bound material as an MDL material rather than falling
-            # back to a debug-like appearance.
-            shader.CreateImplementationSourceAttr(UsdShade.Tokens.sourceAsset)
-            shader.SetSourceAsset(mdl_asset_path, "mdl")
-            shader.SetSourceAssetSubIdentifier(visual_binding["sub_identifier"], "mdl")
-            visual_mat.CreateSurfaceOutput("mdl").ConnectToSource(shader.ConnectableAPI(), "out")
-            visual_mat.CreateDisplacementOutput("mdl").ConnectToSource(shader.ConnectableAPI(), "out")
-            visual_mat.CreateVolumeOutput("mdl").ConnectToSource(shader.ConnectableAPI(), "out")
-            # Also author a UsdPreviewSurface fallback so generic RGB viewers still
-            # show a sensible visual material when they do not consume MDL outputs.
-            preview_shader = UsdShade.Shader.Define(stage, visual_mat_path.AppendPath("PreviewSurface"))
-            preview_shader.CreateIdAttr("UsdPreviewSurface")
-            preview_shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(
-                Gf.Vec3f(*preview_profile["diffuseColor"])
-            )
-            preview_shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(float(preview_profile["roughness"]))
-            preview_shader.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(float(preview_profile["metallic"]))
-            preview_shader.CreateInput("opacity", Sdf.ValueTypeNames.Float).Set(float(preview_profile["opacity"]))
-            preview_shader.CreateOutput("surface", Sdf.ValueTypeNames.Token)
-            visual_mat.CreateSurfaceOutput().ConnectToSource(preview_shader.ConnectableAPI(), "surface")
-            log(
-                f"[Step] [{object_id}] Applying non-visual material to part {label}: "
-                f"base={nv_base} coat={nv_coat} attribute={nv_attribute}"
-            )
-            apply_nonvisual_material(visual_mat.GetPrim(), nv_base, nv_coat, nv_attribute)
-            visual_cache[cache_key] = visual_mat
+        visual_mat = get_or_create_visual_material(
+            cache_key=cache_key,
+            material_key=material_key,
+            visual_binding=visual_binding,
+            preview_profile=preview_profile,
+            nv_base=nv_base,
+            nv_coat=nv_coat,
+            nv_attribute=nv_attribute,
+            debug_label=f"part {label}",
+        )
+        UsdShade.MaterialBindingAPI.Apply(mesh_prim_prim).Bind(visual_mat)
 
-        UsdShade.MaterialBindingAPI.Apply(mesh_prim_prim).Bind(visual_cache[cache_key])
+        if is_laptop_screen_part(category, part_name) and laptop_screen_backing_material is not None:
+            backing_material_key, backing_material_entry = get_material_entry(laptop_screen_backing_material)
+            backing_visual_binding = choose_visual_binding(
+                backing_material_entry,
+                visual_mode=visual_mode,
+                rng=rng,
+            )
+            backing_preview_profile = get_visual_preview_profile(backing_material_key)
+            backing_non_visual = backing_material_entry.get("non_visual", {})
+            backing_nv_base = str(backing_non_visual.get("base", backing_material_key))
+            backing_nv_coat = str(backing_non_visual.get("coat", "none"))
+            backing_nv_attribute = str(backing_non_visual.get("attribute", "none"))
+            backing_cache_key = (
+                f"{backing_material_key}:{backing_visual_binding['mdl']}:"
+                f"{backing_visual_binding['sub_identifier']}"
+            )
+            backing_visual_mat = get_or_create_visual_material(
+                cache_key=backing_cache_key,
+                material_key=backing_material_key,
+                visual_binding=backing_visual_binding,
+                preview_profile=backing_preview_profile,
+                nv_base=backing_nv_base,
+                nv_coat=backing_nv_coat,
+                nv_attribute=backing_nv_attribute,
+                debug_label=f"laptop screen backing {label}",
+            )
+
+            backing_mesh = UsdGeom.Mesh.Define(stage, Sdf.Path(f"/object/part_{label}_backing"))
+            backing_mesh.CreatePointsAttr(verts.tolist())
+            backing_mesh.CreateFaceVertexCountsAttr([3] * len(faces))
+            backing_mesh.CreateFaceVertexIndicesAttr(faces[:, ::-1].flatten().tolist())
+            backing_mesh.CreateSubdivisionSchemeAttr("none")
+            backing_prim = backing_mesh.GetPrim()
+            backing_prim.CreateAttribute("customData:generated_role", Sdf.ValueTypeNames.String).Set(
+                "laptop_screen_backing"
+            )
+            backing_prim.CreateAttribute("customData:source_part_name", Sdf.ValueTypeNames.String).Set(part_name)
+            backing_prim.CreateAttribute("customData:source_part_material", Sdf.ValueTypeNames.String).Set(material_name)
+            backing_prim.CreateAttribute("customData:backing_material", Sdf.ValueTypeNames.String).Set(
+                laptop_screen_backing_material
+            )
+            UsdShade.MaterialBindingAPI.Apply(backing_prim).Bind(backing_visual_mat)
+            log(
+                f"[Step] [{object_id}] Added laptop screen backing for part {label} "
+                f"using frame material '{laptop_screen_backing_material}'."
+            )
 
         physics_token = Tf.MakeValidIdentifier(f"{material_key}_part{label}")
         phys_mat_path = Sdf.Path(f"{phys_scope_path}/{physics_token}")
@@ -597,7 +707,7 @@ def write_usd_from_parts(
         )
 
         mesh_prim_prim.CreateAttribute("customData:part_id", Sdf.ValueTypeNames.Int).Set(label)
-        mesh_prim_prim.CreateAttribute("customData:part_name", Sdf.ValueTypeNames.String).Set(str(part["name"]))
+        mesh_prim_prim.CreateAttribute("customData:part_name", Sdf.ValueTypeNames.String).Set(part_name)
         mesh_prim_prim.CreateAttribute("customData:part_material", Sdf.ValueTypeNames.String).Set(material_name)
         mesh_prim_prim.CreateAttribute("customData:canonical_material", Sdf.ValueTypeNames.String).Set(material_key)
         mesh_prim_prim.CreateAttribute("customData:non_visual_base", Sdf.ValueTypeNames.String).Set(nv_base)
