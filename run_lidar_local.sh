@@ -6,7 +6,7 @@ set -euo pipefail
 # ================= Paths =================
 PYTHON="/scratch2/yangyu/env_isaaclab/bin/python"
 CODE_DIR="/scratch2/yangyu/Generate_Grasp"
-TEST_USD="${CODE_DIR}/test_output_convert_assets_legacy_realmdl_rerun/usd/test.usd"
+TEST_USD="${CODE_DIR}/test_output_convert_annotation_check_v2/usd/0001.usd"
 RUN_STAMP="$(date +%Y%m%d_%H%M%S)"
 OUTPUT_ROOT="${CODE_DIR}/test_output_local_runs"
 OUTPUT_DIR="${OUTPUT_ROOT}/${RUN_STAMP}"

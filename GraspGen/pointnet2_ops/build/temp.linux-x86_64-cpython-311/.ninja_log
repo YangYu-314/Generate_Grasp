@@ -1,0 +1,10 @@
+# ninja log v5
+2	32739	1774476807312112803	/scratch2/yangyu/Generate_Grasp/GraspGen/pointnet2_ops/build/temp.linux-x86_64-cpython-311/pointnet2_ops/_ext-src/src/interpolate_gpu.o	6373756eaf580439
+1	33483	1774476808040103073	/scratch2/yangyu/Generate_Grasp/GraspGen/pointnet2_ops/build/temp.linux-x86_64-cpython-311/pointnet2_ops/_ext-src/src/ball_query_gpu.o	47047ff11788bc52
+1	34295	1774476808872091952	/scratch2/yangyu/Generate_Grasp/GraspGen/pointnet2_ops/build/temp.linux-x86_64-cpython-311/pointnet2_ops/_ext-src/src/group_points_gpu.o	a9b0822de79e8661
+1	43902	1774476818463963663	/scratch2/yangyu/Generate_Grasp/GraspGen/pointnet2_ops/build/temp.linux-x86_64-cpython-311/pointnet2_ops/_ext-src/src/bindings.o	71c2f9227ba8938a
+1	44008	1774476818571962218	/scratch2/yangyu/Generate_Grasp/GraspGen/pointnet2_ops/build/temp.linux-x86_64-cpython-311/pointnet2_ops/_ext-src/src/group_points.o	62d6b4155645623e
+2	46001	1774476820567935502	/scratch2/yangyu/Generate_Grasp/GraspGen/pointnet2_ops/build/temp.linux-x86_64-cpython-311/pointnet2_ops/_ext-src/src/sampling.o	94a8856177b3493b
+1	46162	1774476820731933307	/scratch2/yangyu/Generate_Grasp/GraspGen/pointnet2_ops/build/temp.linux-x86_64-cpython-311/pointnet2_ops/_ext-src/src/ball_query.o	48f58ee8023f1c1f
+1	47447	1774476822019916064	/scratch2/yangyu/Generate_Grasp/GraspGen/pointnet2_ops/build/temp.linux-x86_64-cpython-311/pointnet2_ops/_ext-src/src/interpolate.o	1f45de8dda92b020
+32772	54422	1774476829003822520	/scratch2/yangyu/Generate_Grasp/GraspGen/pointnet2_ops/build/temp.linux-x86_64-cpython-311/pointnet2_ops/_ext-src/src/sampling_gpu.o	41967e918383e6eb

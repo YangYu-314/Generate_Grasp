@@ -260,6 +260,83 @@ def read_object_json(file_name: str) -> Dict[str, object]:
     return info
 
 
+def normalize_material_name(material_name: object) -> str:
+    """Normalize free-form material labels into the canonical Dataset/Isaac names."""
+    if not isinstance(material_name, str):
+        return "Plastic"
+    normalized = material_name.strip().replace("_", " ")
+    if not normalized:
+        return "Plastic"
+
+    lookup = {name.lower(): name for name in set(ISAAC_MATERIALS_MDL) | set(DATASET_TO_ISAAC)}
+    return lookup.get(normalized.lower(), normalized.title())
+
+
+def read_annotation_dir(annotation_dir: Path) -> Tuple[str, np.ndarray, List[Dict[str, object]]]:
+    """Load a single-object annotation directory with annotation.json + obj/*.obj."""
+    annotation_path = annotation_dir / "annotation.json"
+    with annotation_path.open("r") as fh:
+        data = json.load(fh)
+
+    object_id = str(data.get("export_id") or data.get("object_name") or annotation_dir.name)
+    # annotation-dir OBJ parts are already exported at the target task scale.
+    scale = np.ones(3, dtype=float)
+    parts_meta: List[Dict[str, object]] = []
+
+    for idx, part in enumerate(data.get("parts", [])):
+        if not isinstance(part, dict):
+            continue
+        obj_files = part.get("obj_files") or []
+        obj_path = None
+        if isinstance(obj_files, list) and obj_files:
+            obj_path = annotation_dir / str(obj_files[0])
+        source_name = part.get("source_merged_obj_file")
+        if (obj_path is None or not obj_path.exists()) and isinstance(source_name, str) and source_name:
+            obj_path = annotation_dir / "obj" / source_name
+        if obj_path is None:
+            print(f"[Warn] Missing obj_files entry for annotation part {idx} in {annotation_path}")
+            continue
+
+        parts_meta.append(
+            {
+                "part_id": int(part.get("part_index", idx)),
+                "part_name": str(part.get("part_name", f"part_{idx}")),
+                "part_material": normalize_material_name(part.get("material", "Plastic")),
+                "part_density": part.get("density"),
+                "obj_path": obj_path,
+            }
+        )
+
+    return object_id, scale, parts_meta
+
+
+def load_scaled_annotation_parts(scale: np.ndarray, parts_meta: List[Dict[str, object]]) -> List[Dict[str, object]]:
+    """Load annotation-dir meshes; scale stays at identity because OBJ parts are already task-scaled."""
+    parts: List[Dict[str, object]] = []
+    for part in parts_meta:
+        obj_path = Path(part["obj_path"])
+        if not obj_path.exists():
+            print(f"[Warn] Missing annotation OBJ: {obj_path}")
+            continue
+        mesh = trimesh.load(obj_path, force="mesh", skip_materials=True)
+        if not isinstance(mesh, trimesh.Trimesh):
+            print(f"[Warn] Non-mesh content in {obj_path}, skipping.")
+            continue
+        mesh.apply_scale(scale)
+        label = int(part.get("part_id", len(parts)))
+        parts.append(
+            {
+                "label": label,
+                "name": part.get("part_name", f"part_{label}"),
+                "material": part.get("part_material", "Plastic"),
+                "density": part.get("part_density"),
+                "vertices": np.asarray(mesh.vertices),
+                "faces": np.asarray(mesh.faces, dtype=np.int64),
+            }
+        )
+    return parts
+
+
 def ensure_sim_app():
     """Start Kit/Isaac so pxr/omni modules are available."""
     global _SIM_APP
@@ -425,8 +502,11 @@ def write_usd_from_parts(
     physx_body.GetEnableCCDAttr().Set(True)
     # Disable gravity via PhysX API attribute to match usd_dataset behavior
     physx_body.GetDisableGravityAttr().Set(True)
+
+    vertex_rotation = None
     if is_rotate:
-        obj_xform.AddRotateXYZOp().Set((90.0, 0.0, 0.0))
+        angle = np.deg2rad(90.0)
+        vertex_rotation = trimesh.transformations.rotation_matrix(angle, [1.0, 0.0, 0.0])[:3, :3]
 
     # Material caches to avoid duplicates
     visual_cache: Dict[str, UsdShade.Material] = {}
@@ -446,7 +526,9 @@ def write_usd_from_parts(
     for part in parts:
         label = part["label"]
         material_name = str(part.get("material", "Plastic"))
-        verts = np.asarray(part["vertices"])
+        verts = np.asarray(part["vertices"], dtype=np.float64)
+        if vertex_rotation is not None:
+            verts = verts @ vertex_rotation.T
         faces = np.asarray(part["faces"], dtype=np.int64)
 
         mesh_path = Sdf.Path(f"/object/part_{label}")
@@ -581,11 +663,43 @@ def parse_args() -> argparse.Namespace:
         help="Output root directory (default: <root>/converted).",
     )
     parser.add_argument(
+        "--annotation-dir",
+        type=Path,
+        default=None,
+        help="Single-object annotation directory containing annotation.json and obj/*.obj.",
+    )
+    parser.add_argument(
         "--rotate-merged-obj",
         action="store_true",
-        help="Rotate merged OBJ mesh by +90 deg about X before export (USD still rotates root).",
+        help="Rotate merged OBJ and authored USD mesh vertices by +90 deg about X before export.",
     )
     return parser.parse_args()
+
+
+def process_annotation_dir(annotation_dir: Path, friction: float, density: float, collision_approx: str, is_rotate: bool) -> None:
+    annotation_dir = annotation_dir.expanduser()
+    object_id, scale, parts_meta = read_annotation_dir(annotation_dir)
+    if not parts_meta:
+        raise RuntimeError(f"No valid parts found in {annotation_dir}")
+
+    obj_out = OUTPUT_OBJ / f"{object_id}.obj"
+    usd_out = OUTPUT_USD / f"{object_id}.usd"
+
+    parts = load_scaled_annotation_parts(scale, parts_meta)
+    if not parts:
+        raise RuntimeError(f"No valid OBJ meshes loaded from {annotation_dir}")
+
+    merged = merge_parts_data(parts)
+    obj_out.parent.mkdir(parents=True, exist_ok=True)
+    if is_rotate:
+        angle = np.deg2rad(90.0)
+        rotation = trimesh.transformations.rotation_matrix(angle, [1.0, 0.0, 0.0])
+        merged.apply_transform(rotation)
+    merged.export(obj_out)
+
+    usd_out.parent.mkdir(parents=True, exist_ok=True)
+    write_usd_from_parts(object_id, parts, scale, usd_out, friction, density, collision_approx=collision_approx, is_rotate=is_rotate)
+    print(f"[OK] annotation {annotation_dir}: OBJ->{obj_out}, USD->{usd_out}, scale={scale.round(4)}")
 
 
 def main() -> None:
@@ -597,19 +711,32 @@ def main() -> None:
     # Ensure the SimulationApp is torn down when we finish.
     global _SIM_APP
 
-    ids = args.ids
-    print(f"[Info] Processing {len(ids) if ids else 'all'} objects...")
-    if not ids:
-        ids = sorted(p.stem for p in JSON_PATH.glob("*.json"))
+    try:
+        if args.annotation_dir is not None:
+            print(f"[Info] Processing annotation dir {args.annotation_dir}")
+            process_annotation_dir(
+                args.annotation_dir,
+                friction=args.friction,
+                density=args.density,
+                collision_approx=args.collision_approx,
+                is_rotate=args.rotate_merged_obj,
+            )
+            return
 
-    for object_id in ids:
-        print(f"[Info] Start processing {object_id}")
-        try:
-            process_one(object_id, friction=args.friction, density=args.density, collision_approx=args.collision_approx, is_rotate=args.rotate_merged_obj)
-        except Exception as exc:
-            print(f"[Error] {object_id}: {exc}")
-    if _SIM_APP is not None:
-        _SIM_APP.close()
+        ids = args.ids
+        print(f"[Info] Processing {len(ids) if ids else 'all'} objects...")
+        if not ids:
+            ids = sorted(p.stem for p in JSON_PATH.glob("*.json"))
+
+        for object_id in ids:
+            print(f"[Info] Start processing {object_id}")
+            try:
+                process_one(object_id, friction=args.friction, density=args.density, collision_approx=args.collision_approx, is_rotate=args.rotate_merged_obj)
+            except Exception as exc:
+                print(f"[Error] {object_id}: {exc}")
+    finally:
+        if _SIM_APP is not None:
+            _SIM_APP.close()
 
 
 if __name__ == "__main__":
